@@ -74,6 +74,15 @@ export function rollingTrend(entries: Entry[]): Entry[] {
   });
 }
 
+export function weekOverWeek(entries: Entry[], current: Entry): number | undefined {
+  const first = addDays(current.date, -13);
+  const last = addDays(current.date, -7);
+  const previous = entries.filter((entry) => entry.date >= first && entry.date <= last);
+  if (!previous.length) return undefined;
+  const average = previous.reduce((total, entry) => total + entry.weight, 0) / previous.length;
+  return current.weight - average;
+}
+
 /** Daily energy-balance projection using a rough 7,700 kcal/kg conversion. */
 export function forecast(settings: Settings, start: Entry): Entry[] {
   const horizon = Number.isFinite(settings.horizonWeeks) ? Math.floor(settings.horizonWeeks * 7) : 0;

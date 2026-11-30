@@ -1,5 +1,5 @@
 import { mountChart } from './chart.js';
-import { addDays, averageCalories, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday } from './model.js';
+import { addDays, averageCalories, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday, weekOverWeek } from './model.js';
 import type { Entry, ImportResult, Settings, State } from './types.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -21,6 +21,9 @@ function text(id: string, value: string): void {
 let today = todayISO();
 const names = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const weightFormat = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const changeFormat = new Intl.NumberFormat('de-DE', {
+  signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
 const calorieFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const longDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'long', timeZone: 'UTC' });
 const shortDate = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -218,6 +221,9 @@ function renderDashboard(): void {
   text('latest-value', latest ? kg(latest.weight) : '—');
   text('latest-note', latest ? longDate.format(dateObject(latest.date)) : 'Noch kein Eintrag');
   text('trend-value', latestTrend ? kg(latestTrend.weight) : '—');
+  const weeklyChange = latestTrend ? weekOverWeek(entries, latestTrend) : undefined;
+  text('trend-note', weeklyChange === undefined ? 'Ø der jüngsten Messungen'
+    : `${changeFormat.format(weeklyChange)} kg zur Woche davor`);
   text('goal-value', settings ? kg(settings.goalWeight) : '—');
   text('goal-note', settings?.goalDate ? `Zieldatum ${shortDate.format(dateObject(settings.goalDate))}` : settings ? 'Ohne Zieldatum' : 'Noch kein Ziel');
   element('preview-label').hidden = draft === null;

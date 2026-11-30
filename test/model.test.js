@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, weekday } from '../dist/src/model.js';
+import { addDays, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, weekday, weekOverWeek } from '../dist/src/model.js';
 
 const settings = (overrides = {}) => ({
   goalWeight: 70, goalDate: null, age: 30, height: 170, sex: 'female', activity: 1.5,
@@ -57,4 +57,18 @@ test('compares the same deadline across calorie strategies', () => {
   assert.ok(result[1].weight < result[2].weight);
   assert.equal(result[2].weight, 80);
   assert.ok(compareStrategies(plan, '2024-06-03').every((row) => row.weight === undefined && row.goal === null));
+});
+
+
+test('compares the latest rolling mean with the preceding seven days', () => {
+  const entries = [
+    { date: '2024-06-01', weight: 96 },
+    { date: '2024-06-02', weight: 85 },
+    { date: '2024-06-08', weight: 83 },
+    { date: '2024-06-09', weight: 82 },
+    { date: '2024-06-15', weight: 80 },
+  ];
+  const current = rollingTrend(entries).at(-1);
+  assert.equal(weekOverWeek(entries, current), -3);
+  assert.equal(weekOverWeek(entries.slice(-2), current), undefined);
 });
