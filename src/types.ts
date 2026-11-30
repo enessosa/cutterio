@@ -23,3 +23,9 @@ export interface State {
   settings: Settings | null;
   entries: Entry[];
 }
+
+export interface ImportResult {
+  state: State;
+  addedEntries: number;
+  addedPlan: boolean;
+}

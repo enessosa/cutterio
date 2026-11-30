@@ -1,6 +1,6 @@
 import { mountChart } from './chart.js';
-import { addDays, caloriesForDay, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday } from './model.js';
-import type { Entry, Settings, State } from './types.js';
+import { addDays, averageCalories, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday, weekOverWeek } from './model.js';
+import type { Entry, ImportResult, Settings, State } from './types.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const match = document.getElementById(id);
@@ -21,6 +21,9 @@ function text(id: string, value: string): void {
 let today = todayISO();
 const names = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const weightFormat = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const changeFormat = new Intl.NumberFormat('de-DE', {
+  signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
 const calorieFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const longDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'long', timeZone: 'UTC' });
 const shortDate = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -29,6 +32,8 @@ const kg = (weight: number) => `${weightFormat.format(weight)} kg`;
 const pageSize = 10;
 const planForm = element<HTMLFormElement>('plan-form');
 const entryForm = element<HTMLFormElement>('entry-form');
+const importForm = element<HTMLFormElement>('import-form');
+const backupFile = field(importForm, 'backup');
 const entryDate = field(entryForm, 'date');
 const entryWeight = field(entryForm, 'weight');
 const strategyField = field<HTMLSelectElement>(planForm, 'strategy');
@@ -176,6 +181,33 @@ function renderSchedule(settings: Settings | null): void {
   }
 }
 
+function renderComparison(settings: Settings | null, startWeight?: number): void {
+  const panel = element<HTMLDetailsElement>('strategy-comparison');
+  panel.hidden = !settings;
+  if (!settings || !panel.open) return;
+  const body = element<HTMLTableSectionElement>('comparison-body');
+  body.replaceChildren();
+  text('comparison-weight', settings.goalDate ? 'Am Zieldatum' : `Nach ${settings.horizonWeeks} Wo.`);
+  const names: Record<Settings['strategy'], string> = { constant: 'Konstant', refeed: 'Refeed', custom: 'Individuell' };
+  for (const result of compareStrategies(settings, today, startWeight)) {
+    const row = body.insertRow();
+    const label = document.createElement('th');
+    label.scope = 'row';
+    label.textContent = names[result.strategy];
+    if (result.strategy === settings.strategy) {
+      label.setAttribute('aria-current', 'true');
+      label.title = 'Aktive Strategie';
+    }
+    row.append(label);
+    row.insertCell().textContent = calorieFormat.format(result.calories);
+    const goal = row.insertCell();
+    goal.textContent = result.goal ? (result.goal === today ? 'Heute' : shortDate.format(dateObject(result.goal))) : '—';
+    if (result.goal) goal.title = longDate.format(dateObject(result.goal));
+    row.insertCell().textContent = result.weight === undefined ? '—' : kg(result.weight);
+  }
+  element('comparison-no-weight').hidden = startWeight !== undefined;
+}
+
 function renderDashboard(): void {
   const entries = state.entries.filter((entry) => entry.date <= today);
   const trend = rollingTrend(entries);
@@ -189,13 +221,14 @@ function renderDashboard(): void {
   text('latest-value', latest ? kg(latest.weight) : '—');
   text('latest-note', latest ? longDate.format(dateObject(latest.date)) : 'Noch kein Eintrag');
   text('trend-value', latestTrend ? kg(latestTrend.weight) : '—');
+  const weeklyChange = latestTrend ? weekOverWeek(entries, latestTrend) : undefined;
+  text('trend-note', weeklyChange === undefined ? 'Ø der jüngsten Messungen'
+    : `${changeFormat.format(weeklyChange)} kg zur Woche davor`);
   text('goal-value', settings ? kg(settings.goalWeight) : '—');
   text('goal-note', settings?.goalDate ? `Zieldatum ${shortDate.format(dateObject(settings.goalDate))}` : settings ? 'Ohne Zieldatum' : 'Noch kein Ziel');
   element('preview-label').hidden = draft === null;
 
-  const weekCalories = settings ? Array.from({ length: 7 }, (_, index) => caloriesForDay(settings, addDays(today, index))) : [];
-  const average = weekCalories.reduce((sum, value) => sum + value, 0) / 7;
-  text('calorie-value', settings ? `${calorieFormat.format(average)} kcal` : '—');
+  text('calorie-value', settings ? `${calorieFormat.format(averageCalories(settings, today))} kcal` : '—');
 
   const profile = readProfile();
   const measured = latestTrend?.weight;
@@ -243,6 +276,7 @@ function renderDashboard(): void {
     today,
   });
   renderSchedule(settings);
+  renderComparison(settings, latestTrend?.weight);
 }
 
 function resetEntry(): void {
@@ -315,22 +349,23 @@ function setBusy(next: boolean): void {
   element<HTMLButtonElement>('cancel-edit').disabled = busy;
   element<HTMLButtonElement>('entry-submit').disabled = busy || !ready;
   element<HTMLButtonElement>('plan-submit').disabled = busy || !ready;
+  element<HTMLButtonElement>('import-submit').disabled = busy || !ready;
+  backupFile.disabled = busy;
 }
 
-async function request(path: string, method = 'GET', body?: Entry | Settings): Promise<State> {
-  const response = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-  const result = await response.json() as State | { error: string };
-  if (!response.ok || 'error' in result) throw new Error('error' in result ? result.error : 'Die Anfrage ist fehlgeschlagen.');
+async function request<T extends object = State>(path: string, method = 'GET', body?: BodyInit): Promise<T> {
+  const response = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body });
+  const result = await response.json() as T | { error: string };
+  if (!response.ok || 'error' in result) throw new Error('error' in result ? String(result.error) : 'Die Anfrage ist fehlgeschlagen.');
   return result;
 }
 
-async function mutate(statusId: string, path: string, method: 'PUT' | 'DELETE', body: Entry | Settings | undefined, success: string, onSaved: () => void): Promise<void> {
+async function writeState(statusId: string, write: () => Promise<string>): Promise<void> {
   if (!ready || busy) return;
   setBusy(true);
   status(statusId, '');
   try {
-    state = await request(path, method, body);
-    onSaved();
+    const success = await write();
     syncSavedPlan();
     renderDashboard();
     renderLog();
@@ -341,6 +376,29 @@ async function mutate(statusId: string, path: string, method: 'PUT' | 'DELETE', 
     setBusy(false);
   }
 }
+
+function mutate(statusId: string, path: string, method: 'PUT' | 'DELETE', body: Entry | Settings | undefined, success: string, onSaved: () => void): Promise<void> {
+  return writeState(statusId, async () => {
+    state = await request(path, method, body ? JSON.stringify(body) : undefined);
+    onSaved();
+    return success;
+  });
+}
+
+importForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const file = backupFile.files?.[0];
+  if (!file) return;
+  void writeState('import-status', async () => {
+    const result = await request<ImportResult>('/api/import', 'POST', file);
+    state = result.state;
+    logPage = 0;
+    importForm.reset();
+    const count = result.addedEntries;
+    const message = count === 1 ? '1 Messung ergänzt.' : `${count} Messungen ergänzt.`;
+    return result.addedPlan ? `${message} Kalorienplan übernommen.` : message;
+  });
+});
 
 entryDate.addEventListener('input', () => { entryDateEdited = true; });
 entryForm.addEventListener('submit', (event) => {
@@ -373,6 +431,9 @@ planForm.addEventListener('input', () => {
   if (ready) renderDashboard();
 });
 chartRange.addEventListener('change', renderDashboard);
+element('strategy-comparison').addEventListener('toggle', () => {
+  if (element<HTMLDetailsElement>('strategy-comparison').open) renderDashboard();
+});
 element('cancel-edit').addEventListener('click', () => { resetEntry(); status('entry-status', ''); });
 element('log-newer').addEventListener('click', () => { logPage -= 1; renderLog(); });
 element('log-older').addEventListener('click', () => { logPage += 1; renderLog(); });

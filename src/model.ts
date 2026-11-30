@@ -74,6 +74,15 @@ export function rollingTrend(entries: Entry[]): Entry[] {
   });
 }
 
+export function weekOverWeek(entries: Entry[], current: Entry): number | undefined {
+  const first = addDays(current.date, -13);
+  const last = addDays(current.date, -7);
+  const previous = entries.filter((entry) => entry.date >= first && entry.date <= last);
+  if (!previous.length) return undefined;
+  const average = previous.reduce((total, entry) => total + entry.weight, 0) / previous.length;
+  return current.weight - average;
+}
+
 /** Daily energy-balance projection using a rough 7,700 kcal/kg conversion. */
 export function forecast(settings: Settings, start: Entry): Entry[] {
   const horizon = Number.isFinite(settings.horizonWeeks) ? Math.floor(settings.horizonWeeks * 7) : 0;
@@ -104,4 +113,26 @@ export function goalReached(settings: Settings, points: Entry[]): string | null 
     if ((losing && point.weight <= settings.goalWeight) || (!losing && point.weight >= settings.goalWeight)) return point.date;
   }
   return null;
+}
+
+
+export function averageCalories(settings: Settings, date: string): number {
+  let total = 0;
+  for (let day = 0; day < 7; day += 1) total += caloriesForDay(settings, addDays(date, day));
+  return total / 7;
+}
+
+export function compareStrategies(settings: Settings, today: string, startWeight?: number) {
+  const evaluationDate = settings.goalDate ?? addDays(today, settings.horizonWeeks * 7);
+  const strategies: Settings['strategy'][] = ['constant', 'refeed', 'custom'];
+  return strategies.map((strategy) => {
+    const plan = { ...settings, strategy };
+    const points = startWeight === undefined ? [] : forecast(plan, { date: today, weight: startWeight });
+    return {
+      strategy,
+      calories: averageCalories(plan, today),
+      goal: goalReached(plan, points),
+      weight: points.find((point) => point.date === evaluationDate)?.weight,
+    };
+  });
 }

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import type { Entry, Settings, State } from './types.js';
+import type { Entry, ImportResult, Settings, State } from './types.js';
 
 const root = process.cwd();
 const dbFile = process.env.CUTTERIO_DB ?? resolve(root, 'data/cutterio.sqlite');
@@ -70,19 +70,43 @@ function getState(database: DatabaseSync): State {
     .map(({ date, weight }) => ({ date: String(date), weight: Number(weight) }));
   return { settings: row ? JSON.parse(row.value) as Settings : null, entries: rows };
 }
+function validateBackup(value: unknown): value is State {
+  return isRecord(value) && (value.settings === null || validateSettings(value.settings)) &&
+    Array.isArray(value.entries) && value.entries.every(validateEntry) &&
+    new Set(value.entries.map((entry) => entry.date)).size === value.entries.length;
+}
+
+function restoreBackup(database: DatabaseSync, backup: State): ImportResult {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const insert = database.prepare('INSERT INTO entries (date, weight) VALUES (?, ?) ON CONFLICT(date) DO NOTHING');
+    let addedEntries = 0;
+    for (const entry of backup.entries) addedEntries += Number(insert.run(entry.date, entry.weight).changes);
+    const addedPlan = backup.settings !== null && Number(database.prepare(
+      'INSERT INTO settings (id, value) VALUES (1, ?) ON CONFLICT(id) DO NOTHING',
+    ).run(JSON.stringify(backup.settings)).changes) > 0;
+    const state = getState(database);
+    database.exec('COMMIT');
+    return { state, addedEntries, addedPlan };
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(body);
 }
 function fail(res: ServerResponse, status: number, message: string): void { sendJson(res, status, { error: message }); }
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, maxBytes = maxBodyBytes): Promise<unknown> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytes += data.length;
-    if (bytes > maxBodyBytes) {
+    if (bytes > maxBytes) {
       req.resume();
       throw new Error('Die Anfrage ist zu groß.');
     }
@@ -134,9 +158,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, database
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="cutterio-export.json"', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(body);
   }
-  if (req.method === 'PUT' || req.method === 'DELETE') {
+  if (req.method === 'PUT' || req.method === 'POST' || req.method === 'DELETE') {
     if (req.headers.origin !== origin) return fail(res, 403, 'Änderungen sind nur von dieser Seite erlaubt.');
-    if (req.method === 'PUT' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return fail(res, 415, 'Bitte JSON senden.');
+    if (req.method !== 'DELETE' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return fail(res, 415, 'Bitte JSON senden.');
+  }
+  if (req.method === 'POST' && url.pathname === '/api/import') {
+    let value: unknown;
+    try { value = await readJson(req, 5 * 1024 * 1024); } catch (error) { return fail(res, 400, error instanceof Error ? error.message : 'Ungültige Anfrage.'); }
+    if (!validateBackup(value)) return fail(res, 400, 'Die Datei ist kein gültiger Cutterio-Export.');
+    return sendJson(res, 200, restoreBackup(database, value));
   }
   if (req.method === 'PUT' && url.pathname === '/api/settings') {
     let value: unknown;

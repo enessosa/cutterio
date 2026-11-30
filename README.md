@@ -28,8 +28,8 @@ Dabei liegt die Datenbank unter `data/cutterio.sqlite`. `CUTTERIO_DB` überschre
 
 1. **Gewicht eintragen.** Pro Kalendertag gibt es einen Messwert. Im Protokoll lassen sich Messungen korrigieren oder löschen.
 2. **Kalorienplan anlegen.** Zielgewicht, optionales Zieldatum, Prognosedauer und Bedarf einstellen. Zur Auswahl stehen konstante Kalorien, frei wählbare Refeed-Tage und sieben individuelle Wochenwerte. Ein vollständiger Entwurf erscheint sofort in der Vorschau.
-3. **Verlauf vergleichen.** Das Diagramm zeigt Messungen, Trend, Prognose und Ziel. Mit Zeiger, Tippen oder Pfeiltasten lassen sich einzelne Punkte ablesen. Der Wochenplan zeigt die nächsten sieben Tage.
-4. **Daten exportieren.** Über „Export“ erhältst du Messungen und Einstellungen als JSON.
+3. **Verlauf vergleichen.** Das Diagramm zeigt Messungen, Trend, Prognose und Ziel. Mit Zeiger, Tippen oder Pfeiltasten lassen sich einzelne Punkte ablesen. Der Wochenplan zeigt die nächsten sieben Tage. Bei Messungen in beiden Wochen zeigt der Trend die Veränderung gegenüber den sieben Tagen davor. Unter „Strategien vergleichen“ stehen Tageskalorien, geschätzter Zieltermin und prognostiziertes Gewicht für alle drei Strategien nebeneinander.
+4. **Daten exportieren.** Über „Export“ erhältst du Messungen und Einstellungen als JSON. Im Protokoll kannst du diese Sicherung wieder importieren. Cutterio ergänzt fehlende Messungen und übernimmt den Kalorienplan, falls noch keiner gespeichert ist.
 
 ## Berechnung
 
