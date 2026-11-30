@@ -16,18 +16,38 @@ const allowedHosts = new Set([
   ...(process.env.CUTTERIO_ALLOWED_HOSTS ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean),
 ]);
 
+const legacyKeys = ['goalWeight', 'age', 'height', 'sex', 'activity', 'baseCalories'];
+
 function openDatabase(path: string): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  if (version > 1) throw new Error('Datenbankversion wird nicht unterstützt.');
-  if (version < 1) {
-    db.exec(`BEGIN;
-      CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS entries (date TEXT PRIMARY KEY, weight REAL NOT NULL);
-      PRAGMA user_version = 1;
-      COMMIT;`);
+  if (version > 2) throw new Error('Datenbankversion wird nicht unterstützt.');
+  if (version < 2) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
+        CREATE TABLE entries_v2 (
+          date TEXT PRIMARY KEY,
+          weight REAL,
+          calories INTEGER,
+          CHECK (weight IS NOT NULL OR calories IS NOT NULL)
+        );`);
+      if (version === 1) {
+        db.exec('INSERT INTO entries_v2 (date, weight) SELECT date, weight FROM entries; DROP TABLE entries;');
+        const row = db.prepare('SELECT value FROM settings WHERE id = 1').get() as { value: string } | undefined;
+        if (row) {
+          const settings = normalizeSettings(JSON.parse(row.value));
+          if (settings) db.prepare('UPDATE settings SET value = ? WHERE id = 1').run(JSON.stringify(settings));
+          else db.exec('DELETE FROM settings');
+        }
+      }
+      db.exec('ALTER TABLE entries_v2 RENAME TO entries; PRAGMA user_version = 2; COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   }
   return db;
 }
@@ -38,7 +58,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function integer(value: unknown, min: number, max: number): value is number {
   return Number.isInteger(value) && Number(value) >= min && Number(value) <= max;
 }
-function positiveNumber(value: unknown, min: number, max: number): value is number {
+function inRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 }
 function validDate(value: unknown): value is string {
@@ -49,39 +69,64 @@ function validDate(value: unknown): value is string {
 }
 function validateSettings(value: unknown): value is Settings {
   if (!isRecord(value)) return false;
-  const { goalWeight, goalDate, age, height, sex, activity, maintenance, strategy, baseCalories, refeedCalories, refeedDays, customCalories, horizonWeeks } = value;
-  return Object.keys(value).length === 13 && positiveNumber(goalWeight, 20, 500) &&
-    (goalDate === null || validDate(goalDate)) && integer(age, 18, 120) && positiveNumber(height, 100, 250) &&
-    (sex === 'female' || sex === 'male') && positiveNumber(activity, 1, 3) &&
-    (maintenance === null || integer(maintenance, 1000, 10000)) &&
-    (strategy === 'constant' || strategy === 'refeed' || strategy === 'custom') &&
-    integer(baseCalories, 1000, 10000) && integer(refeedCalories, 1000, 10000) &&
-    Array.isArray(refeedDays) && refeedDays.every((day) => integer(day, 0, 6)) && new Set(refeedDays).size === refeedDays.length &&
-    Array.isArray(customCalories) && customCalories.length === 7 && customCalories.every((calories) => integer(calories, 1000, 10000)) &&
-    integer(horizonWeeks, 4, 52);
+  const { goalWeight, targetCalories, age, height, sex, activity } = value;
+  return Object.keys(value).length === 6 && inRange(goalWeight, 20, 500) && integer(targetCalories, 800, 10000) &&
+    integer(age, 18, 120) && inRange(height, 100, 250) && (sex === 'female' || sex === 'male') && inRange(activity, 1, 3);
 }
-function validateEntry(value: unknown): value is Entry {
-  const latestLocalDay = new Date(Date.now() + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  return isRecord(value) && validDate(value.date) && value.date <= latestLocalDay && positiveNumber(value.weight, 20, 500);
+/** Accept current settings and the plan format of version 0.1 (calorie strategies). */
+function normalizeSettings(value: unknown): Settings | null {
+  if (validateSettings(value)) return value;
+  if (!isRecord(value) || !legacyKeys.every((key) => key in value)) return null;
+  const { goalWeight, age, height, sex, activity, baseCalories } = value;
+  const settings = { goalWeight, targetCalories: baseCalories, age, height, sex, activity };
+  return validateSettings(settings) ? settings : null;
+}
+function latestLocalDay(): string {
+  return new Date(Date.now() + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+/** Accept current entries and weight-only entries of version 0.1. */
+function normalizeEntry(value: unknown): Entry | null {
+  if (!isRecord(value) || !validDate(value.date) || value.date > latestLocalDay()) return null;
+  const weight = value.weight ?? null;
+  const calories = value.calories ?? null;
+  if (weight === null && calories === null) return null;
+  if (weight !== null && !inRange(weight, 20, 500)) return null;
+  if (calories !== null && !integer(calories, 0, 15000)) return null;
+  return { date: value.date, weight, calories };
 }
 function getState(database: DatabaseSync): State {
   const row = database.prepare('SELECT value FROM settings WHERE id = 1').get() as { value: string } | undefined;
-  const rows = database.prepare('SELECT date, weight FROM entries ORDER BY date ASC').all()
-    .map(({ date, weight }) => ({ date: String(date), weight: Number(weight) }));
-  return { settings: row ? JSON.parse(row.value) as Settings : null, entries: rows };
+  const entries = database.prepare('SELECT date, weight, calories FROM entries ORDER BY date ASC').all()
+    .map(({ date, weight, calories }) => ({
+      date: String(date),
+      weight: weight === null ? null : Number(weight),
+      calories: calories === null ? null : Number(calories),
+    }));
+  return { settings: row ? JSON.parse(row.value) as Settings : null, entries };
 }
-function validateBackup(value: unknown): value is State {
-  return isRecord(value) && (value.settings === null || validateSettings(value.settings)) &&
-    Array.isArray(value.entries) && value.entries.every(validateEntry) &&
-    new Set(value.entries.map((entry) => entry.date)).size === value.entries.length;
+function normalizeBackup(value: unknown): State | null {
+  if (!isRecord(value) || !Array.isArray(value.entries)) return null;
+  const settings = value.settings === null || value.settings === undefined ? null : normalizeSettings(value.settings);
+  if (value.settings && !settings) return null;
+  const entries = value.entries.map(normalizeEntry);
+  if (entries.some((entry) => entry === null)) return null;
+  const valid = entries as Entry[];
+  if (new Set(valid.map((entry) => entry.date)).size !== valid.length) return null;
+  return { settings, entries: valid };
 }
 
 function restoreBackup(database: DatabaseSync, backup: State): ImportResult {
   database.exec('BEGIN IMMEDIATE');
   try {
-    const insert = database.prepare('INSERT INTO entries (date, weight) VALUES (?, ?) ON CONFLICT(date) DO NOTHING');
+    // Fill only what is missing: existing values always win.
+    const insert = database.prepare(`INSERT INTO entries (date, weight, calories) VALUES (?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET
+        weight = COALESCE(entries.weight, excluded.weight),
+        calories = COALESCE(entries.calories, excluded.calories)
+      WHERE (entries.weight IS NULL AND excluded.weight IS NOT NULL)
+         OR (entries.calories IS NULL AND excluded.calories IS NOT NULL)`);
     let addedEntries = 0;
-    for (const entry of backup.entries) addedEntries += Number(insert.run(entry.date, entry.weight).changes);
+    for (const entry of backup.entries) addedEntries += Number(insert.run(entry.date, entry.weight, entry.calories).changes);
     const addedPlan = backup.settings !== null && Number(database.prepare(
       'INSERT INTO settings (id, value) VALUES (1, ?) ON CONFLICT(id) DO NOTHING',
     ).run(JSON.stringify(backup.settings)).changes) > 0;
@@ -165,8 +210,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, database
   if (req.method === 'POST' && url.pathname === '/api/import') {
     let value: unknown;
     try { value = await readJson(req, 5 * 1024 * 1024); } catch (error) { return fail(res, 400, error instanceof Error ? error.message : 'Ungültige Anfrage.'); }
-    if (!validateBackup(value)) return fail(res, 400, 'Die Datei ist kein gültiger Cutterio-Export.');
-    return sendJson(res, 200, restoreBackup(database, value));
+    const backup = normalizeBackup(value);
+    if (!backup) return fail(res, 400, 'Die Datei ist kein gültiger Cutterio-Export.');
+    return sendJson(res, 200, restoreBackup(database, backup));
   }
   if (req.method === 'PUT' && url.pathname === '/api/settings') {
     let value: unknown;
@@ -178,8 +224,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, database
   if (req.method === 'PUT' && url.pathname === '/api/entries') {
     let value: unknown;
     try { value = await readJson(req); } catch (error) { return fail(res, 400, error instanceof Error ? error.message : 'Ungültige Anfrage.'); }
-    if (!validateEntry(value)) return fail(res, 400, 'Eintrag ist ungültig.');
-    database.prepare('INSERT INTO entries (date, weight) VALUES (?, ?) ON CONFLICT(date) DO UPDATE SET weight = excluded.weight').run(value.date, value.weight);
+    const entry = normalizeEntry(value);
+    if (!entry) return fail(res, 400, 'Eintrag ist ungültig: Datum nicht in der Zukunft, Gewicht 20–500 kg oder Kalorien 0–15.000.');
+    database.prepare(`INSERT INTO entries (date, weight, calories) VALUES (?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET weight = excluded.weight, calories = excluded.calories`).run(entry.date, entry.weight, entry.calories);
     return sendJson(res, 200, getState(database));
   }
   const deleteMatch = req.method === 'DELETE' && url.pathname.match(/^\/api\/entries\/(\d{4}-\d{2}-\d{2})$/);
