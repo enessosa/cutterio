@@ -38,8 +38,9 @@ test('returns empty state and serves the app entry point', async () => {
   assert.match(page.headers.get('content-type'), /text\/html/);
 });
 
+const settings = { goalWeight: 70, goalDate: '2027-06-01', age: 30, height: 175.5, sex: 'male', activity: 1.5, maintenance: null, strategy: 'refeed', baseCalories: 1800, refeedCalories: 2200, refeedDays: [5], customCalories: [1800, 1800, 1800, 1800, 1800, 2200, 1800], horizonWeeks: 16 };
+
 test('validates, saves, and exports settings and entries', async () => {
-  const settings = { goalWeight: 70, goalDate: '2027-06-01', age: 30, height: 175.5, sex: 'male', activity: 1.5, maintenance: null, strategy: 'refeed', baseCalories: 1800, refeedCalories: 2200, refeedDays: [5], customCalories: [1800, 1800, 1800, 1800, 1800, 2200, 1800], horizonWeeks: 16 };
   let result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
   assert.equal(result.response.status, 200);
   assert.deepEqual(result.body.settings, settings);
@@ -78,4 +79,34 @@ test('rejects unconfigured Host headers', async () => {
     }).on('error', reject);
   });
   assert.equal(code, 403);
+});
+
+
+test('restores valid backups atomically and preserves existing dates and plans', async () => {
+  const restore = createServer(':memory:');
+  await new Promise((resolve) => restore.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${restore.address().port}`;
+  const upload = (state, from = origin) => fetch(`${origin}/api/import`, {
+    method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify(state),
+  });
+  const first = { date: '2024-06-01', weight: 80 };
+  const second = { date: '2024-06-02', weight: 79.5 };
+  try {
+    assert.equal((await upload({ settings, entries: [first] }, 'http://example.test')).status, 403);
+    const invalid = await upload({ settings, entries: [first, { ...second, weight: -1 }] });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await (await fetch(`${origin}/api/state`)).json(), { entries: [], settings: null });
+
+    const firstImport = await upload({ settings, entries: [first] });
+    assert.equal(firstImport.status, 200);
+    assert.deepEqual(await firstImport.json(), { state: { settings, entries: [first] }, addedEntries: 1, addedPlan: true });
+
+    const conflicting = { settings: { ...settings, goalWeight: 60 }, entries: [{ ...first, weight: 77 }, second] };
+    const merged = await upload(conflicting);
+    assert.equal(merged.status, 200);
+    assert.deepEqual(await merged.json(), { state: { settings, entries: [first, second] }, addedEntries: 1, addedPlan: false });
+    assert.equal((await (await upload(conflicting)).json()).addedEntries, 0);
+  } finally {
+    await new Promise((resolve, reject) => restore.close((error) => error ? reject(error) : resolve()));
+  }
 });

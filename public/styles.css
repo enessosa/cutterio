@@ -196,3 +196,6 @@ td .delete { color: var(--orange); }
 .comparison td, .comparison th { text-align: right; padding: .4rem .3rem; }
 .comparison th:first-child { text-align: left; }
 .comparison th[aria-current="true"] { color: var(--green); }
+
+.import-form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin-top: .65rem; }
+.import-form label { max-width: 100%; }

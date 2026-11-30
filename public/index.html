@@ -198,6 +198,15 @@
         <span id="log-position"></span>
         <button type="button" id="log-older" class="secondary">Ältere</button>
       </div>
+      <details class="method">
+        <summary>JSON-Sicherung importieren</summary>
+        <p>Der Import ergänzt fehlende Messungen und übernimmt den Kalorienplan, wenn noch keiner gespeichert ist.</p>
+        <form id="import-form" class="import-form">
+          <label>Cutterio-Export<input name="backup" type="file" accept=".json,application/json" required></label>
+          <button type="submit" class="secondary" id="import-submit" disabled>Importieren</button>
+        </form>
+        <p class="form-status" id="import-status" role="status"></p>
+      </details>
       <p class="form-status" id="log-status" role="status"></p>
     </section>
   </main>
