@@ -199,7 +199,7 @@ nav a[aria-current="page"] { color: var(--green); text-decoration: underline; te
 .simulated { border-color: var(--projection); border-top-style: dotted; border-top-width: 3px; opacity: .7; }
 #fluctuation-caption { font-size: .86rem; }
 /* iOS/WebKit centers date values and shrinks the field; align it with the other inputs. */
-input[type="date"] { -webkit-appearance: none; appearance: none; display: flex; align-items: center; text-align: left; line-height: 1.4; }
+input[type="date"] { -webkit-appearance: none; appearance: none; text-align: left; line-height: 1.4; }
 input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 input[type="date"]::-webkit-datetime-edit { padding: 0; }
 @media (max-width: 930px) {
@@ -214,4 +214,16 @@ input[type="date"]::-webkit-datetime-edit { padding: 0; }
   nav { order: 0; width: auto; }
   .header-inner .today { display: none; }
 }
-input[type="date"]::-webkit-calendar-picker-indicator { margin-left: auto; }
+/* Entry form sits on top of the Verlauf page as one row. */
+.page > .entry-panel { margin-bottom: 16px; }
+.page > .entry-panel form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: .6rem; align-items: end; }
+.page > .entry-panel form > label, .page > .entry-panel .entry-fields { margin: 0; }
+.page > .entry-panel .primary { width: auto; min-width: 150px; }
+.page > .entry-panel .form-status { grid-column: 1 / -1; margin: 0; }
+.page > .entry-panel .form-status:empty { display: none; }
+.page > .entry-panel h2 { margin-bottom: .6rem; }
+@media (max-width: 700px) {
+  .page > .entry-panel { margin-bottom: 10px; }
+  .page > .entry-panel form { grid-template-columns: 1fr; }
+  .page > .entry-panel .primary { width: 100%; }
+}

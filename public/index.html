@@ -31,6 +31,19 @@
 
     <div class="page" data-page="verlauf">
       <h1 class="sr-only">Verlauf</h1>
+      <section class="panel entry-panel" aria-labelledby="entry-title">
+        <h2 id="entry-title">Tag eintragen</h2>
+        <form id="entry-form" novalidate>
+          <label>Datum<input name="date" type="date" min="1900-01-01" required></label>
+          <div class="entry-fields">
+            <label>Gewicht in kg<input name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="z. B. 82,5"></label>
+            <label>Kalorien<input name="calories" type="number" min="0" max="15000" step="1" inputmode="numeric" placeholder="kcal"></label>
+          </div>
+          <button type="submit" class="primary" id="entry-submit" disabled>Speichern</button>
+          <p class="form-status" id="entry-status" role="status"></p>
+        </form>
+      </section>
+
     <dl class="overview" aria-label="Übersicht">
       <div class="metric">
         <dt>7-Tage-Trend</dt>
@@ -80,19 +93,6 @@
         <p class="section-note" id="fluctuation-caption"></p>
       </section>
         <div class="side-stack">
-      <section class="panel entry-panel" aria-labelledby="entry-title">
-        <h2 id="entry-title">Tag eintragen</h2>
-        <form id="entry-form" novalidate>
-          <label>Datum<input name="date" type="date" min="1900-01-01" required></label>
-          <div class="entry-fields">
-            <label>Gewicht in kg<input name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="z. B. 82,5"></label>
-            <label>Kalorien<input name="calories" type="number" min="0" max="15000" step="1" inputmode="numeric" placeholder="kcal"></label>
-          </div>
-          <button type="submit" class="primary" id="entry-submit" disabled>Speichern</button>
-          <p class="form-status" id="entry-status" role="status"></p>
-        </form>
-      </section>
-
       <section class="panel adjust-panel" aria-labelledby="adjust-title">
         <h2 id="adjust-title">Kalorien anpassen</h2>
         <p class="empty-note" id="adjust-empty">Mit Plan und einer Gewichtsmessung siehst du hier, ab wann du die Kalorien senken solltest.</p>
