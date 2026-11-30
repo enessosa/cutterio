@@ -4,6 +4,10 @@ interface ChartData {
   entries: Point[];
   trend: Point[];
   projected: Point[];
+  /** Simulated daily readings around the projection. */
+  simulated: Point[];
+  /** Half-width of the fluctuation band around the projection in kg. */
+  band: number;
   goalWeight: number | null;
   goalDate: string | null;
   today: string;
@@ -14,6 +18,7 @@ interface ChartDay {
   weight?: number;
   trend?: number;
   projected?: number;
+  simulated?: number;
 }
 
 const dayMs = 86_400_000;
@@ -38,7 +43,7 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
     goal: theme.getPropertyValue('--orange'),
   };
 
-  let data: ChartData = { entries: [], trend: [], projected: [], goalWeight: null, goalDate: null, today: '' };
+  let data: ChartData = { entries: [], trend: [], projected: [], simulated: [], band: 0, goalWeight: null, goalDate: null, today: '' };
   let days: ChartDay[] = [];
   let selection: number | null = null;
   let timeAtX: (x: number) => number = () => 0;
@@ -74,7 +79,8 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
     let minWeight = data.goalWeight ?? Infinity;
     let maxWeight = data.goalWeight ?? -Infinity;
     for (const day of days) {
-      for (const weight of [day.weight, day.trend, day.projected]) {
+      const band = day.projected === undefined ? [] : [day.projected - data.band, day.projected + data.band];
+      for (const weight of [day.weight, day.trend, day.projected, day.simulated, ...band]) {
         if (weight !== undefined) {
           minWeight = Math.min(minWeight, weight);
           maxWeight = Math.max(maxWeight, weight);
@@ -171,7 +177,30 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
       ctx.fill();
     }
     draw(data.trend, colors.trend, 2.5);
-    draw(data.projected, colors.forecast, 2, [6, 4]);
+    if (data.band > 0 && data.projected.length > 1) {
+      ctx.beginPath();
+      data.projected.forEach((point, i) => {
+        const col = x(timeOf(point.date));
+        if (i === 0) ctx.moveTo(col, y(point.weight + data.band));
+        else ctx.lineTo(col, y(point.weight + data.band));
+      });
+      for (const point of [...data.projected].reverse()) ctx.lineTo(x(timeOf(point.date)), y(point.weight - data.band));
+      ctx.closePath();
+      ctx.globalAlpha = 0.13;
+      ctx.fillStyle = colors.forecast;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.globalAlpha = 0.55;
+    draw(data.simulated, colors.forecast, 1);
+    ctx.fillStyle = colors.forecast;
+    for (const { date, weight } of data.simulated) {
+      ctx.beginPath();
+      ctx.arc(x(timeOf(date)), y(weight), 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    draw(data.projected, colors.forecast, 2.5, [6, 4]);
 
     const selected = selection === null ? undefined : days[selection];
     if (!selected) {
@@ -185,6 +214,7 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
       ['Messung', selected.weight, colors.raw],
       ['Trend', selected.trend, colors.trend],
       ['Prognose', selected.projected, colors.forecast],
+      ['Simuliert', selected.simulated, colors.forecast],
     ] as const) {
       if (weight === undefined) continue;
       ctx.fillStyle = color;
@@ -228,7 +258,7 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
   return (next: ChartData) => {
     data = next;
     const index = new Map<number, ChartDay>();
-    for (const [key, entries] of [['weight', data.entries], ['trend', data.trend], ['projected', data.projected]] as const) {
+    for (const [key, entries] of [['weight', data.entries], ['trend', data.trend], ['projected', data.projected], ['simulated', data.simulated]] as const) {
       for (const entry of entries) {
         const time = timeOf(entry.date);
         const point = index.get(time) ?? { time };

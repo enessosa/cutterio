@@ -13,30 +13,24 @@
 <body>
   <header class="masthead">
     <div class="shell header-inner">
-      <a class="brand" href="#start" aria-label="Cutterio Startseite"><span class="brand-mark" aria-hidden="true"></span>Cutterio</a>
+      <a class="brand" href="#verlauf" aria-label="Cutterio Verlauf"><span class="brand-mark" aria-hidden="true"></span>Cutterio</a>
       <nav aria-label="Hauptnavigation">
-        <a href="#verlauf">Verlauf</a>
-        <a href="#plan">Plan</a>
-        <a href="#protokoll">Protokoll</a>
+        <a href="#verlauf" data-nav="verlauf">Verlauf</a>
+        <a href="#plan" data-nav="plan">Plan</a>
+        <a href="#eintraege" data-nav="eintraege">Einträge</a>
       </nav>
-      <a class="export" href="/api/export" download>Export <span class="download-mark" aria-hidden="true"></span></a>
+      <time id="today-label" class="today"></time>
     </div>
   </header>
 
   <main class="shell" id="start">
-    <div class="hero">
-      <div>
-        <h1>Gewichtstagebuch</h1>
-        <p>Gewicht und Kalorien erfassen. Cutterio schätzt daraus deinen Bedarf und sagt dir, wann du nachjustieren solltest.</p>
-      </div>
-      <time id="today-label" class="today"></time>
-    </div>
-
     <div class="load-error" id="load-error" role="alert" hidden>
       <span id="load-error-text">Die Daten konnten nicht geladen werden.</span>
       <button id="reload" type="button" class="secondary">Erneut versuchen</button>
     </div>
 
+    <div class="page" data-page="verlauf">
+      <h1 class="sr-only">Verlauf</h1>
     <dl class="overview" aria-label="Übersicht">
       <div class="metric">
         <dt>7-Tage-Trend</dt>
@@ -60,7 +54,32 @@
       </div>
     </dl>
 
-    <div class="dashboard">
+      <div class="chart-layout">
+      <section class="panel chart-panel" aria-labelledby="chart-title">
+        <div class="panel-top chart-top">
+          <h2 id="chart-title">Gewichtsverlauf</h2>
+          <label class="chart-range">Zeitraum
+            <select id="chart-range">
+              <option value="28">4 Wochen</option>
+              <option value="84" selected>12 Wochen</option>
+              <option value="182">6 Monate</option>
+              <option value="0">Alles</option>
+            </select>
+          </label>
+        </div>
+        <p class="chart-caption" id="forecast-caption">Mit einem Plan erscheint hier deine Prognose.</p>
+        <ul class="legend" aria-label="Legende">
+          <li><span class="sample measured"></span>Messung</li>
+          <li><span class="sample trend"></span>7-Tage-Trend</li>
+          <li><span class="sample projection"></span>Prognose</li>
+          <li><span class="sample simulated"></span>Simuliert ± Schwankung</li>
+          <li><span class="sample target"></span>Ziel</li>
+        </ul>
+        <canvas id="weight-chart" tabindex="0" role="img" aria-label="Diagramm zum Gewichtsverlauf" aria-describedby="chart-details">Gewichtsmessungen stehen im Protokoll.</canvas>
+        <p id="chart-details" class="chart-details" aria-live="polite"></p>
+        <p class="section-note" id="fluctuation-caption"></p>
+      </section>
+        <div class="side-stack">
       <section class="panel entry-panel" aria-labelledby="entry-title">
         <h2 id="entry-title">Tag eintragen</h2>
         <form id="entry-form" novalidate>
@@ -81,30 +100,13 @@
         <p class="section-note" id="adjust-note" hidden></p>
       </section>
 
-      <section class="panel chart-panel" id="verlauf" aria-labelledby="chart-title">
-        <div class="panel-top chart-top">
-          <h2 id="chart-title">Gewichtsverlauf</h2>
-          <label class="chart-range">Zeitraum
-            <select id="chart-range">
-              <option value="28">4 Wochen</option>
-              <option value="84" selected>12 Wochen</option>
-              <option value="0">Alles</option>
-            </select>
-          </label>
         </div>
-        <p class="chart-caption" id="forecast-caption">Mit einem Plan erscheint hier deine Prognose.</p>
-        <ul class="legend" aria-label="Legende">
-          <li><span class="sample measured"></span>Messung</li>
-          <li><span class="sample trend"></span>7-Tage-Trend</li>
-          <li><span class="sample projection"></span>Prognose</li>
-          <li><span class="sample target"></span>Ziel</li>
-        </ul>
-        <canvas id="weight-chart" tabindex="0" role="img" aria-label="Diagramm zum Gewichtsverlauf" aria-describedby="chart-details">Gewichtsmessungen stehen im Protokoll.</canvas>
-        <p id="chart-details" class="chart-details" aria-live="polite"></p>
-      </section>
+      </div>
     </div>
 
-    <section class="panel plan-panel" id="plan" aria-labelledby="plan-title">
+    <div class="page" data-page="plan" hidden>
+      <h1 class="sr-only">Plan</h1>
+    <section class="panel plan-panel" aria-labelledby="plan-title">
       <div class="panel-top">
         <div>
           <h2 id="plan-title">Plan</h2>
@@ -117,6 +119,8 @@
             <legend>Ziel</legend>
             <label>Zielgewicht in kg<input name="goalWeight" type="number" min="20" max="500" step="0.1" inputmode="decimal" required></label>
             <label>Kalorien pro Tag<input name="targetCalories" type="number" min="800" max="10000" step="1" inputmode="numeric" required></label>
+            <label>Tägliche Schwankung in kg <span class="optional">(leer = aus deinen Daten)</span><input name="fluctuation" type="number" min="0" max="3" step="0.05" inputmode="decimal" placeholder="automatisch" aria-describedby="fluctuation-note"></label>
+            <small id="fluctuation-note">Wie stark die Waage um den Trend springt (Wasser, Salz, Verdauung). Steuert die simulierte Kurve.</small>
             <p class="energy-result" id="rate-hint"></p>
           </fieldset>
           <fieldset>
@@ -153,10 +157,15 @@
       </details>
     </section>
 
-    <section class="panel log-panel" id="protokoll" aria-labelledby="log-title">
+    </div>
+
+    <div class="page" data-page="eintraege" hidden>
+      <h1 class="sr-only">Einträge</h1>
+    <section class="panel log-panel" aria-labelledby="log-title">
       <div class="panel-top">
-        <h2 id="log-title">Protokoll</h2>
+        <h2 id="log-title">Einträge</h2>
         <span class="panel-unit" id="entry-count"></span>
+        <a class="export" href="/api/export" download>Export (JSON) <span class="download-mark" aria-hidden="true"></span></a>
       </div>
       <p class="empty-note" id="log-empty">Deine Einträge erscheinen hier.</p>
       <table id="log-table" hidden>
@@ -179,6 +188,7 @@
         <p class="form-status" id="import-status" role="status"></p>
       </details>
     </section>
+    </div>
   </main>
   <footer class="shell footer">
     <span>Cutterio</span>

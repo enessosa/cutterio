@@ -1,7 +1,7 @@
 import { mountChart } from './chart.js';
 import {
-  addDays, caloriesForRate, estimateExpenditure, forecast, KCAL_PER_KG, maintenanceAt, MIN_CALORIES,
-  rollingTrend, TDEE_PER_KG, todayISO, weekOverWeek, weights,
+  addDays, caloriesForRate, estimateExpenditure, estimateFluctuation, forecast, KCAL_PER_KG, maintenanceAt, MIN_CALORIES,
+  rollingTrend, simulateReadings, TDEE_PER_KG, todayISO, weekOverWeek, weights,
 } from './model.js';
 import type { Entry, ImportResult, Settings, State } from './types.js';
 
@@ -107,11 +107,12 @@ function readPlan(): Settings | null {
     height: field(planForm, 'height').valueAsNumber,
     sex: field<HTMLSelectElement>(planForm, 'sex').value as Settings['sex'],
     activity: field(planForm, 'activity').valueAsNumber,
+    fluctuation: field(planForm, 'fluctuation').value === '' ? null : field(planForm, 'fluctuation').valueAsNumber,
   };
 }
 
 function fillPlan(settings: Settings): void {
-  for (const [name, value] of Object.entries(settings)) field(planForm, name).value = String(value);
+  for (const [name, value] of Object.entries(settings)) field(planForm, name).value = value === null ? '' : String(value);
 }
 
 function syncSavedPlan(): void {
@@ -251,6 +252,13 @@ function renderDashboard(): void {
   element('adjust-note').hidden = adjustNote.length === 0;
   text('adjust-note', adjustNote.join(' '));
 
+  const measured = estimateFluctuation(points, today);
+  const amplitude = plan?.fluctuation ?? measured ?? 0.5;
+  const simulated = simulateReadings(projected, amplitude);
+  text('fluctuation-caption', projected.length > 1
+    ? `Simulierte Waagenwerte mit ±${oneDecimal.format(amplitude)} kg Schwankung (${plan?.fluctuation != null ? 'eigener Wert' : measured !== null ? 'aus deinen Messungen' : 'Standardwert, ab 8 Messungen aus deinen Daten'}). Echte Werte springen so um den Trend – entscheidend ist die gestrichelte Linie.`
+    : '');
+
   const days = Number(chartRange.value);
   const from = days ? addDays(today, 1 - days) : '';
   const until = days ? addDays(today, days) : '9999-12-31';
@@ -258,6 +266,8 @@ function renderDashboard(): void {
     entries: points.filter((point) => point.date >= from),
     trend: trend.filter((point) => point.date >= from),
     projected: projected.filter((point) => point.date <= until),
+    simulated: simulated.filter((point) => point.date <= until),
+    band: projected.length > 1 ? amplitude : 0,
     goalWeight: plan?.goalWeight ?? null,
     goalDate: goalDate && goalDate <= until ? goalDate : null,
     today,
@@ -299,7 +309,8 @@ function renderLog(): void {
       entryDate.value = entry.date;
       fillEntry();
       status('entry-status', '');
-      entryForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      location.hash = 'verlauf';
+      entryForm.scrollIntoView({ block: 'center' });
       (entry.weight === null ? entryWeight : entryCalories).focus({ preventScroll: true });
     });
     const remove = rowButton('Löschen', `Eintrag vom ${date} löschen`, () => {
@@ -453,6 +464,21 @@ async function load(): Promise<void> {
     element('load-error').hidden = false;
   }
 }
+
+/** Hash routing: #verlauf (chart and entry), #plan, #eintraege. */
+function showPage(): void {
+  const pages = ['verlauf', 'plan', 'eintraege'];
+  const name = location.hash.slice(1);
+  const current = pages.includes(name) ? name : 'verlauf';
+  for (const page of document.querySelectorAll<HTMLElement>('[data-page]')) page.hidden = page.dataset.page !== current;
+  for (const link of document.querySelectorAll<HTMLElement>('[data-nav]')) {
+    if (link.dataset.nav === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.title = `Cutterio · ${{ verlauf: 'Verlauf', plan: 'Plan', eintraege: 'Einträge' }[current]}`;
+}
+window.addEventListener('hashchange', () => { showPage(); window.scrollTo(0, 0); });
+showPage();
 
 element('reload').addEventListener('click', () => { void load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshVisible(); });

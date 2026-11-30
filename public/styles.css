@@ -49,8 +49,6 @@ nav a:hover, .export:hover { color: var(--green); text-decoration: underline; te
 .download-mark { width: 12px; height: 6px; border: 1.5px solid currentColor; border-top: 0; border-radius: 0 0 2px 2px; position: relative; margin-top: 6px; }
 .download-mark::before { content: ""; position: absolute; left: 4px; top: -6px; width: 1.5px; height: 7px; background: currentColor; }
 .download-mark::after { content: ""; position: absolute; left: 2.5px; top: -3px; width: 4.5px; height: 4.5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
-.hero { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-block: 35px 24px; }
-.hero p { margin-top: .5rem; color: var(--muted); }
 .today { color: var(--muted); font-size: .9rem; white-space: nowrap; }
 .overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
 .metric { border: 1px solid var(--line); background: var(--paper); border-radius: var(--radius); padding: 14px 17px; min-width: 0; }
@@ -81,7 +79,7 @@ nav a:hover, .export:hover { color: var(--green); text-decoration: underline; te
 .measured { border-color: var(--measurement); }
 .projection { border-color: var(--projection); border-top-style: dashed; }
 .target { border-color: var(--orange); border-top-style: dashed; }
-#weight-chart { display: block; width: 100%; height: 295px; max-width: 100%; margin-top: .4rem; border-radius: 4px; }
+#weight-chart { display: block; width: 100%; height: clamp(360px, 58vh, 620px); max-width: 100%; margin-top: .4rem; border-radius: 4px; }
 .chart-details { min-height: 1.35rem; margin-top: .25rem; font-size: .875rem; color: var(--muted); }
 .entry-fields { display: grid; grid-template-columns: 1.12fr 1fr; gap: .6rem; margin: .85rem 0 .7rem; }
 label { display: block; font-size: .9rem; font-weight: 635; }
@@ -166,8 +164,6 @@ td .delete { color: var(--orange); }
   .header-inner { min-height: 0; flex-wrap: wrap; gap: .45rem 1rem; padding-block: .6rem; }
   nav { order: 3; width: 100%; column-gap: 1.2rem; }
   nav a, .export { display: inline-flex; align-items: center; min-height: 36px; }
-  .hero { display: block; margin-block: 20px 14px; }
-  .hero p { margin-top: .35rem; }
   .today { display: block; margin-top: .35rem; }
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
   .metric { padding: 10px 11px; }
@@ -191,3 +187,31 @@ td .delete { color: var(--orange); }
 
 .import-form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin-top: .65rem; }
 .import-form label { max-width: 100%; }
+
+.page { margin-top: 22px; }
+.chart-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
+.chart-layout .chart-panel { grid-column: auto; grid-row: auto; }
+.side-stack { display: grid; gap: 16px; }
+.plan-panel, .log-panel { margin-top: 0; }
+nav a[aria-current="page"] { color: var(--green); text-decoration: underline; text-underline-offset: .32em; text-decoration-thickness: 2px; }
+.header-inner .today { margin-left: auto; }
+.log-panel .export { margin-left: 0; }
+.simulated { border-color: var(--projection); border-top-style: dotted; border-top-width: 3px; opacity: .7; }
+#fluctuation-caption { font-size: .86rem; }
+/* iOS/WebKit centers date values and shrinks the field; align it with the other inputs. */
+input[type="date"] { -webkit-appearance: none; appearance: none; display: flex; align-items: center; text-align: left; line-height: 1.4; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"]::-webkit-datetime-edit { padding: 0; }
+@media (max-width: 930px) {
+  .chart-layout { grid-template-columns: 1fr; }
+  .side-stack { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 700px) {
+  .page { margin-top: 12px; }
+  .side-stack { grid-template-columns: 1fr; gap: 10px; }
+  .chart-layout { gap: 10px; }
+  #weight-chart { height: clamp(300px, 52vh, 440px); }
+  nav { order: 0; width: auto; }
+  .header-inner .today { display: none; }
+}
+input[type="date"]::-webkit-calendar-picker-indicator { margin-left: auto; }
