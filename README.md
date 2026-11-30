@@ -1,6 +1,6 @@
 # Cutterio
 
-Lokales Gewichtstagebuch für eine Person. Cutterio verbindet tägliche Messungen, eine geglättete Gewichtskurve und einen individuell einstellbaren Kalorienplan.
+Lokales Gewichts- und Kalorientagebuch für eine Person. Cutterio schätzt aus deinen Einträgen den tatsächlichen Kalorienbedarf, prognostiziert den Gewichtsverlauf und zeigt, ab wann du die Kalorien senken solltest, weil der Bedarf mit dem Gewicht sinkt.
 
 ## Starten
 
@@ -22,24 +22,27 @@ npm run build
 npm start
 ```
 
-Dabei liegt die Datenbank unter `data/cutterio.sqlite`. `CUTTERIO_DB` überschreibt den Datenbankpfad.
+Dabei lieg## Benutzung
 
-## Benutzung
-
-1. **Gewicht eintragen.** Pro Kalendertag gibt es einen Messwert. Im Protokoll lassen sich Messungen korrigieren oder löschen.
-2. **Kalorienplan anlegen.** Zielgewicht, optionales Zieldatum, Prognosedauer und Bedarf einstellen. Zur Auswahl stehen konstante Kalorien, frei wählbare Refeed-Tage und sieben individuelle Wochenwerte. Ein vollständiger Entwurf erscheint sofort in der Vorschau.
-3. **Verlauf vergleichen.** Das Diagramm zeigt Messungen, Trend, Prognose und Ziel. Mit Zeiger, Tippen oder Pfeiltasten lassen sich einzelne Punkte ablesen. Der Wochenplan zeigt die nächsten sieben Tage. Bei Messungen in beiden Wochen zeigt der Trend die Veränderung gegenüber den sieben Tagen davor. Unter „Strategien vergleichen“ stehen Tageskalorien, geschätzter Zieltermin und prognostiziertes Gewicht für alle drei Strategien nebeneinander.
-4. **Daten exportieren.** Über „Export“ erhältst du Messungen und Einstellungen als JSON. Im Protokoll kannst du diese Sicherung wieder importieren. Cutterio ergänzt fehlende Messungen und übernimmt den Kalorienplan, falls noch keiner gespeichert ist.
+1. **Tag eintragen.** Pro Kalendertag Gewicht, Kalorien oder beides. Wählst du einen bereits erfassten Tag, stehen dessen Werte im Formular, so kannst du morgens das Gewicht und abends die Kalorien ergänzen.
+2. **Plan anlegen.** Zielgewicht, Tageskalorien und Profil (Alter, Größe, Formelvariante, Aktivität). Das Profil liefert nur die Startschätzung, bis genug Kalorien eingetragen sind.
+3. **Bedarf und Anpassungen ablesen.** „Kalorien anpassen“ listet, ab welchem Datum und Gewicht du die Kalorien um wie viel senken solltest, und den Erhaltungsbedarf am Ziel. Das Diagramm zeigt Messungen, Trend, Prognose und Ziel.
+4. **Daten sichern.** „Export“ liefert alles als JSON. Der Import im Protokoll ergänzt nur fehlende Tage und Werte und akzeptiert auch Exporte der Version 0.1.
 
 ## Berechnung
 
-Der 7-Tage-Trend mittelt vorhandene Messungen in einem rollierenden Fenster von sieben Kalendertagen. Die Prognose startet heute beim jüngsten Trendwert. Für die Bedarfsberechnung nutzt Cutterio die Mifflin-St.-Jeor-Formel mal Aktivitätsfaktor oder den eingegebenen eigenen Gesamtbedarf als Startwert. Der Bedarf ändert sich im Modell mit dem prognostizierten Gewicht. Die Kalorienbilanz eines Tages verändert das Folgegewicht anhand eines pauschalen Umrechnungswerts von 7.700 kcal pro kg. [Mifflin et al., 1990](https://pubmed.ncbi.nlm.nih.gov/2305711/)
+- **Trend:** Mittel der Messungen der letzten sieben Kalendertage.
+- **Bedarf aus deinen Daten:** In den letzten 28 Tagen Ø eingetragene Kalorien minus Gewichtsänderung (Regressionsgerade) × 7.700 kcal/kg. Nötig sind mindestens 7 Tage mit Kalorien und 4 Messungen über 10 Tage. Bis 21 Kalorientage über 21 Tage Messungen vorliegen, wird anteilig mit Mifflin-St.-Jeor × Aktivitätsfaktor gemischt. [Mifflin et al., 1990](https://pubmed.ncbi.nlm.nih.gov/2305711/)
+- **Sinkender Bedarf:** pro kg Gewichtsverlust ca. 22 kcal/Tag weniger. [Hall et al., 2011](https://pubmed.ncbi.nlm.nih.gov/21872751/)
+- **Anpassungen:** Die Prognose simuliert Tag für Tag. Hat sich die Bilanz um 100 kcal vom Plan entfernt, wird die Zufuhr in 50er-Schritten nachgezogen, nie unter 1.200 kcal. Zum Vergleich wird der Verlauf ohne Anpassung berechnet; dort pendelt sich das Gewicht ein.
 
-Der Zieltermin und das Gewicht am Zieldatum sind Modellschätzungen. Reale Gewichtsverläufe hängen zusätzlich von Wasserhaushalt, Körperzusammensetzung und Stoffwechselanpassungen ab. [NIDDK zum dynamischen Gewichtsmodell](https://www.niddk.nih.gov/health-information/professionals/diabetes-discoveries-practice/nih-body-weight-planner)
+Alles sind Modellschätzungen. Wasserhaushalt und Stoffwechselanpassung werden nicht abgebildet; neue Einträge korrigieren die Schätzung laufend.
+
+gov/health-information/professionals/diabetes-discoveries-practice/nih-body-weight-planner)
 
 ## Entwickeln
 
-TypeScript im Browser und auf dem Server, HTML, CSS, Canvas und Node.js. Die App hat keine npm-Laufzeitabhängigkeiten. Die SQLite-Datenbank verwendet eine versionierte Initialisierung. Kalorienstrategien und Prognose sind in `src/model.ts` als reine Funktionen vom Server und der Oberfläche getrennt.
+TypeScript im Browser und auf dem Server, HTML, CSS, Canvas und Node.js. Die App hat keine npm-Laufzeitabhängigkeiten. Die SQLite-Datenbank ist versioniert und migriert Daten der Version 0.1 beim Start automatisch. Bedarfsschätzung und Prognose sind in `src/model.ts` als reine Funktionen vom Server und der Oberfläche getrennt.
 
 ```sh
 npm ci
