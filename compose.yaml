@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${CUTTERIO_BIND_IP:-127.0.0.1}:2445:2445"
+    environment:
+      CUTTERIO_ALLOWED_HOSTS: "${CUTTERIO_BIND_IP:-127.0.0.1}"
+    volumes:
+      - cutterio-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  cutterio-data:
