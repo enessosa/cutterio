@@ -1,74 +1,109 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, weekday, weekOverWeek } from '../dist/src/model.js';
+import {
+  addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
+  MIN_CALORIES, rollingTrend, TDEE_PER_KG, weekOverWeek, weights,
+} from '../dist/src/model.js';
 
-const settings = (overrides = {}) => ({
-  goalWeight: 70, goalDate: null, age: 30, height: 170, sex: 'female', activity: 1.5,
-  maintenance: null, strategy: 'constant', baseCalories: 2000, refeedCalories: 2500,
-  refeedDays: [5, 6], customCalories: [], horizonWeeks: 1, ...overrides,
-});
+const profile = { age: 30, height: 170, sex: 'female', activity: 1.5 };
 
-test('calendar helpers use ISO dates and Monday-based weekdays', () => {
+/** Daily entries from start for n days, weight falling linearly by kgPerDay. */
+function series(start, n, startWeight, kgPerDay, calories) {
+  return Array.from({ length: n }, (_, i) => ({ date: addDays(start, i), weight: startWeight + kgPerDay * i, calories }));
+}
+
+test('calendar helpers use ISO dates', () => {
   assert.equal(addDays('2024-03-10', 1), '2024-03-11');
   assert.equal(addDays('2024-01-01', -1), '2023-12-31');
-  assert.equal(weekday('2024-06-03'), 0);
-  assert.equal(weekday('2024-06-09'), 6);
+  assert.equal(daysBetween('2024-02-28', '2024-03-01'), 2);
+  assert.throws(() => addDays('2024-02-30', 1), RangeError);
 });
 
-test('calorie strategies select constant, weekday refeed and custom sequence', () => {
-  assert.equal(caloriesForDay(settings(), '2024-06-03'), 2000);
-  assert.equal(caloriesForDay(settings({ strategy: 'refeed' }), '2024-06-08'), 2500);
-  assert.equal(caloriesForDay(settings({ strategy: 'refeed' }), '2024-06-07'), 2000);
-  assert.equal(caloriesForDay(settings({ strategy: 'custom', customCalories: [1800, 1900, 2000, 2100, 2200, 2300, 2400] }), '2024-06-03'), 1800);
-  assert.equal(caloriesForDay(settings({ strategy: 'custom', customCalories: [1800, 1900, 2000, 2100, 2200, 2300, 2400] }), '2024-06-09'), 2400);
-});
-
-test('sparse rolling trend uses only observed values in trailing seven days', () => {
-  const result = rollingTrend([
-    { date: '2024-01-01', weight: 80 }, { date: '2024-01-04', weight: 77 }, { date: '2024-01-10', weight: 74 }, { date: '2024-01-18', weight: 73 },
+test('rolling trend averages the inclusive seven-day window and skips calorie-only days', () => {
+  const points = weights([
+    { date: '2024-01-01', weight: 80, calories: null },
+    { date: '2024-01-02', weight: null, calories: 1800 },
+    { date: '2024-01-04', weight: 76, calories: null },
+    { date: '2024-01-10', weight: 75, calories: 2000 },
   ]);
-  assert.deepEqual(result.map((x) => x.weight), [80, 78.5, 75.5, 73]);
+  assert.equal(points.length, 3);
+  assert.deepEqual(rollingTrend(points).map((point) => point.weight), [80, 78, 75.5]);
+  assert.equal(weekOverWeek(points, { date: '2024-01-10', weight: 75.5 }), 75.5 - 80);
 });
 
-test('Mifflin energy estimates and forecast apply intake to following day', () => {
-  const s = settings({ maintenance: 2000, strategy: 'constant', baseCalories: 1230, horizonWeeks: 1 });
-  assert.equal(restingEnergy(s, 70), 1451.5);
-  assert.equal(maintenanceEnergy(s, 71, 70), 2010);
-  const points = forecast(s, { date: '2024-01-01', weight: 70 });
-  assert.equal(points.length, 8);
-  assert.equal(points[0].weight, 70);
-  assert.ok(Math.abs(points[1].weight - (70 - 770 / 7700)) < 1e-12);
+test('formula uses Mifflin-St Jeor times activity', () => {
+  assert.equal(formulaTdee(profile, 70), (700 + 1062.5 - 150 - 161) * 1.5);
 });
 
-test('goal crossing follows the direction from the starting point', () => {
-  const s = settings({ goalWeight: 68 });
-  assert.equal(goalReached(s, [{ date: '2024-01-01', weight: 70 }, { date: '2024-01-02', weight: 68 }]), '2024-01-02');
-  assert.equal(goalReached(settings({ goalWeight: 70 }), [{ date: '2024-01-01', weight: 70 }]), '2024-01-01');
-  assert.equal(goalReached(settings({ goalWeight: 75 }), [{ date: '2024-01-01', weight: 70 }, { date: '2024-01-02', weight: 74 }]), null);
+test('expenditure falls back to the formula without enough calorie logs', () => {
+  const entries = series('2024-01-01', 20, 80, -0.05, null);
+  const result = estimateExpenditure(entries, profile, '2024-01-20');
+  assert.equal(result.observed, null);
+  assert.equal(result.confidence, 0);
+  assert.equal(result.tdee, result.formula);
 });
 
-
-test('compares the same deadline across calorie strategies', () => {
-  const plan = settings({ maintenance: 2300, goalDate: '2024-06-07', baseCalories: 1800,
-    refeedDays: [0, 1], refeedCalories: 2150, customCalories: Array(7).fill(2300) });
-  const result = compareStrategies(plan, '2024-06-03', 80);
-  assert.deepEqual(result.map((row) => row.calories), [1800, 1900, 2300]);
-  assert.ok(result[0].weight < result[1].weight);
-  assert.ok(result[1].weight < result[2].weight);
-  assert.equal(result[2].weight, 80);
-  assert.ok(compareStrategies(plan, '2024-06-03').every((row) => row.weight === undefined && row.goal === null));
+test('expenditure is derived from intake and weight change once data covers three weeks', () => {
+  // 2000 kcal/day while losing 0.5 kg/week means 2000 + 550 = 2550 kcal/day expenditure.
+  const entries = series('2024-01-01', 28, 85, -0.5 / 7, 2000);
+  const result = estimateExpenditure(entries, profile, '2024-01-28');
+  assert.ok(Math.abs(result.observed - 2550) < 1, String(result.observed));
+  assert.equal(result.confidence, 1);
+  assert.equal(result.tdee, result.observed);
+  assert.ok(Math.abs(result.weeklyChange + 0.5) < 1e-9);
+  // Entries after "today" and before the window are ignored.
+  const withNoise = [{ date: '2023-11-01', weight: 120, calories: 5000 }, ...entries];
+  assert.equal(estimateExpenditure(withNoise, profile, '2024-01-28').observed, result.observed);
 });
 
+test('partial data blends observed and formula values', () => {
+  const entries = series('2024-01-01', 14, 85, -0.5 / 7, 2000);
+  const result = estimateExpenditure(entries, profile, '2024-01-14');
+  assert.ok(result.confidence > 0 && result.confidence < 1);
+  assert.ok(result.tdee > Math.min(result.observed, result.formula) && result.tdee < Math.max(result.observed, result.formula));
+});
 
-test('compares the latest rolling mean with the preceding seven days', () => {
-  const entries = [
-    { date: '2024-06-01', weight: 96 },
-    { date: '2024-06-02', weight: 85 },
-    { date: '2024-06-08', weight: 83 },
-    { date: '2024-06-09', weight: 82 },
-    { date: '2024-06-15', weight: 80 },
-  ];
-  const current = rollingTrend(entries).at(-1);
-  assert.equal(weekOverWeek(entries, current), -3);
-  assert.equal(weekOverWeek(entries.slice(-2), current), undefined);
+test('without adjustments the deficit shrinks and the weight levels off', () => {
+  const plan = { goalWeight: 65, targetCalories: 2300 };
+  const result = forecast(plan, 2500, { date: '2024-01-01', weight: 80 }, false);
+  assert.equal(result.goalDate, null);
+  // Approaches the equilibrium where 2500 + 22 * (w - 80) = 2300, but never passes it.
+  const last = result.points.at(-1).weight;
+  assert.ok(last > 80 - 200 / TDEE_PER_KG && last < 80 - 150 / TDEE_PER_KG, String(last));
+  assert.equal(result.adjustments.length, 0);
+});
+
+test('adjustments keep the planned deficit and tell when to lower calories', () => {
+  const plan = { goalWeight: 70, targetCalories: 2000 };
+  const result = forecast(plan, 2500, { date: '2024-01-01', weight: 80 }, true);
+  assert.ok(result.goalDate);
+  assert.ok(result.adjustments.length >= 1);
+  const first = result.adjustments[0];
+  // 100 kcal of drift at 22 kcal/kg happens after about 4.5 kg.
+  assert.ok(first.weight < 80 - 100 / TDEE_PER_KG + 0.1 && first.weight > 80 - 100 / TDEE_PER_KG - 0.2, String(first.weight));
+  assert.equal(first.calories, 1900);
+  assert.ok(result.adjustments.every((step, i, all) => i === 0 || step.calories < all[i - 1].calories));
+  // The deficit stays between 400 and 500 kcal: 10 kg take 154 to 193 days.
+  const days = daysBetween('2024-01-01', result.goalDate);
+  assert.ok(days > (10 * KCAL_PER_KG) / 500 && days < (10 * KCAL_PER_KG) / 400, String(days));
+});
+
+test('adjustments never go below the minimum and gaining plans raise calories', () => {
+  const low = forecast({ goalWeight: 50, targetCalories: 1250 }, 1750, { date: '2024-01-01', weight: 70 }, true);
+  assert.ok(low.hitFloor);
+  assert.ok(low.adjustments.every((step) => step.calories >= MIN_CALORIES));
+  const gain = forecast({ goalWeight: 75, targetCalories: 2800 }, 2500, { date: '2024-01-01', weight: 65 }, true);
+  assert.ok(gain.goalDate);
+  assert.ok(gain.adjustments.every((step) => step.calories > 2800));
+});
+
+test('plans moving away from the goal never reach it', () => {
+  const result = forecast({ goalWeight: 70, targetCalories: 2600 }, 2500, { date: '2024-01-01', weight: 80 }, true);
+  assert.equal(result.goalDate, null);
+  assert.equal(result.adjustments.length, 0);
+  assert.equal(forecast({ goalWeight: 80, targetCalories: 2000 }, 2500, { date: '2024-01-01', weight: 80 }, true).goalDate, '2024-01-01');
+});
+
+test('calories for a target rate', () => {
+  assert.equal(caloriesForRate(2500, -0.5), 1950);
 });

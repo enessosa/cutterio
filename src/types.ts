@@ -1,22 +1,22 @@
+/** One logged day. At least one of weight and calories is set. */
 export interface Entry {
+  date: string;
+  weight: number | null;
+  calories: number | null;
+}
+
+export interface Point {
   date: string;
   weight: number;
 }
 
 export interface Settings {
   goalWeight: number;
-  goalDate: string | null;
+  targetCalories: number;
   age: number;
   height: number;
   sex: 'female' | 'male';
   activity: number;
-  maintenance: number | null;
-  strategy: 'constant' | 'refeed' | 'custom';
-  baseCalories: number;
-  refeedCalories: number;
-  refeedDays: number[];
-  customCalories: number[];
-  horizonWeeks: number;
 }
 
 export interface State {
