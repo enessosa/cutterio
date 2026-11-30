@@ -17,7 +17,6 @@ interface ChartDay {
 }
 
 const dayMs = 86_400_000;
-const colors = { ink: '#162922', muted: '#62746a', grid: '#e8e5db', raw: '#839188', trend: '#146452', forecast: '#34816e', goal: '#a64e32' };
 const axisDate = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const yearDate = new Intl.DateTimeFormat('de-DE', { month: '2-digit', year: '2-digit', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -27,6 +26,17 @@ const timeOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (data: ChartData) => void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => { details.textContent = 'Das Diagramm ist in diesem Browser nicht verfügbar.'; };
+
+  const theme = getComputedStyle(canvas);
+  const colors = {
+    ink: theme.getPropertyValue('--ink'),
+    muted: theme.getPropertyValue('--muted'),
+    grid: theme.getPropertyValue('--line'),
+    raw: theme.getPropertyValue('--measurement'),
+    trend: theme.getPropertyValue('--green'),
+    forecast: theme.getPropertyValue('--projection'),
+    goal: theme.getPropertyValue('--orange'),
+  };
 
   let data: ChartData = { entries: [], trend: [], projected: [], goalWeight: null, goalDate: null, today: '' };
   let days: ChartDay[] = [];
