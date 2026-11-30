@@ -38,7 +38,7 @@ test('returns empty state and serves the app entry point', async () => {
   assert.match(page.headers.get('content-type'), /text\/html/);
 });
 
-const settings = { goalWeight: 70, targetCalories: 1800, age: 30, height: 175.5, sex: 'male', activity: 1.5 };
+const settings = { goalWeight: 70, targetCalories: 1800, age: 30, height: 175.5, sex: 'male', activity: 1.5, fluctuation: 0.4 };
 const legacySettings = { goalWeight: 70, goalDate: '2027-06-01', age: 30, height: 175.5, sex: 'male', activity: 1.5, maintenance: null, strategy: 'refeed', baseCalories: 1800, refeedCalories: 2200, refeedDays: [5], customCalories: [1800, 1800, 1800, 1800, 1800, 2200, 1800], horizonWeeks: 16 };
 
 test('validates, saves, and exports settings and entries', async () => {
@@ -72,6 +72,8 @@ test('rejects invalid values and cross-origin writes, then deletes an entry', as
     assert.equal(result.response.status, 400);
   }
   result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify(legacySettings) });
+  assert.equal(result.response.status, 400);
+  result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, fluctuation: 5 }) });
   assert.equal(result.response.status, 400);
   result = await json('/api/settings', { method: 'PUT', headers: { Origin: 'http://attacker.example', 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(result.response.status, 403);
@@ -142,7 +144,7 @@ test('migrates a version 0.1 database', async () => {
   await new Promise((resolve) => migrated.listen(0, '127.0.0.1', resolve));
   try {
     const state = await (await fetch(`http://127.0.0.1:${migrated.address().port}/api/state`)).json();
-    assert.deepEqual(state, { settings, entries: [{ date: '2025-01-01', weight: 90.5, calories: null }] });
+    assert.deepEqual(state, { settings: { ...settings, fluctuation: null }, entries: [{ date: '2025-01-01', weight: 90.5, calories: null }] });
   } finally {
     await new Promise((resolve) => migrated.close(resolve));
   }

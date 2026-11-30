@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
-  MIN_CALORIES, rollingTrend, TDEE_PER_KG, weekOverWeek, weights,
+  estimateFluctuation, MIN_CALORIES, rollingTrend, simulateReadings, TDEE_PER_KG, weekOverWeek, weights,
 } from '../dist/src/model.js';
 
 const profile = { age: 30, height: 170, sex: 'female', activity: 1.5 };
@@ -106,4 +106,25 @@ test('plans moving away from the goal never reach it', () => {
 
 test('calories for a target rate', () => {
   assert.equal(caloriesForRate(2500, -0.5), 1950);
+});
+
+test('fluctuation is the spread of measurements around their trend', () => {
+  const flat = Array.from({ length: 20 }, (_, i) => ({ date: addDays('2024-01-01', i), weight: 80 }));
+  assert.equal(estimateFluctuation(flat.slice(0, 7), '2024-01-20'), null);
+  assert.equal(estimateFluctuation(flat, '2024-01-20'), 0.1);
+  const noisy = flat.map((point, i) => ({ ...point, weight: 80 + (i % 2 ? 0.6 : -0.6) }));
+  const sd = estimateFluctuation(noisy, '2024-01-20');
+  assert.ok(sd > 0.4 && sd < 0.8, String(sd));
+});
+
+test('simulated readings swing around the projection, reproducibly', () => {
+  const projected = Array.from({ length: 400 }, (_, i) => ({ date: addDays('2024-01-01', i), weight: 80 - i * 0.05 }));
+  const a = simulateReadings(projected, 0.5);
+  assert.deepEqual(a, simulateReadings(projected, 0.5));
+  assert.equal(a[0].weight, 80);
+  const residuals = a.map((point, i) => point.weight - projected[i].weight);
+  const sd = Math.sqrt(residuals.reduce((sum, r) => sum + r * r, 0) / residuals.length);
+  assert.ok(sd > 0.35 && sd < 0.65, String(sd));
+  assert.ok(residuals.some((r) => r > 0) && residuals.some((r) => r < 0));
+  assert.deepEqual(simulateReadings(projected, 0), projected);
 });

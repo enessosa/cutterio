@@ -17,6 +17,8 @@ export interface Settings {
   height: number;
   sex: 'female' | 'male';
   activity: number;
+  /** Daily scale fluctuation in kg for the simulation; null = estimated from the data. */
+  fluctuation: number | null;
 }
 
 export interface State {

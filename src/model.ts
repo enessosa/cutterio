@@ -205,3 +205,46 @@ export function maintenanceAt(tdee: number, currentWeight: number, weight: numbe
 export function caloriesForRate(tdee: number, kgPerWeek: number): number {
   return tdee + (kgPerWeek * KCAL_PER_KG) / 7;
 }
+
+/**
+ * Typical day-to-day deviation of measurements from their trend in kg (standard deviation over
+ * the last 60 days), or null with fewer than eight weigh-ins.
+ */
+export function estimateFluctuation(points: Point[], today: string): number | null {
+  const from = addDays(today, -59);
+  const trend = rollingTrend(points);
+  const residuals = points.flatMap((point, i) => point.date >= from && point.date <= today ? [point.weight - trend[i]!.weight] : []);
+  if (residuals.length < 8) return null;
+  const mean = residuals.reduce((a, b) => a + b, 0) / residuals.length;
+  const sd = Math.sqrt(residuals.reduce((a, r) => a + (r - mean) ** 2, 0) / (residuals.length - 1));
+  return Math.min(3, Math.max(0.1, sd));
+}
+
+/** Small deterministic PRNG so a simulation stays stable between renders. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/**
+ * Plausible daily scale readings around a projected trend. Water and gut content make weight
+ * swing; consecutive days are correlated, so the noise is an AR(1) process whose standard
+ * deviation equals `amplitude`. The seed comes from the start date and amplitude.
+ */
+export function simulateReadings(projected: Point[], amplitude: number, correlation = 0.6): Point[] {
+  if (!projected.length || !(amplitude > 0)) return projected.map((point) => ({ ...point }));
+  const random = mulberry32(parseDate(projected[0]!.date) / DAY_MS + Math.round(amplitude * 1000) * 7919);
+  const gaussian = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const innovation = amplitude * Math.sqrt(1 - correlation ** 2);
+  let noise = 0;
+  return projected.map((point, i) => {
+    noise = i === 0 ? 0 : correlation * noise + innovation * gaussian();
+    return { date: point.date, weight: point.weight + noise };
+  });
+}

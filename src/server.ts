@@ -69,16 +69,21 @@ function validDate(value: unknown): value is string {
 }
 function validateSettings(value: unknown): value is Settings {
   if (!isRecord(value)) return false;
-  const { goalWeight, targetCalories, age, height, sex, activity } = value;
-  return Object.keys(value).length === 6 && inRange(goalWeight, 20, 500) && integer(targetCalories, 800, 10000) &&
+  const { goalWeight, targetCalories, age, height, sex, activity, fluctuation } = value;
+  return Object.keys(value).length === 7 && (fluctuation === null || inRange(fluctuation, 0, 3)) && inRange(goalWeight, 20, 500) && integer(targetCalories, 800, 10000) &&
     integer(age, 18, 120) && inRange(height, 100, 250) && (sex === 'female' || sex === 'male') && inRange(activity, 1, 3);
 }
-/** Accept current settings and the plan format of version 0.1 (calorie strategies). */
+/** Accept current settings and older formats (0.1 calorie strategies, 0.2 without fluctuation). */
 function normalizeSettings(value: unknown): Settings | null {
   if (validateSettings(value)) return value;
-  if (!isRecord(value) || !legacyKeys.every((key) => key in value)) return null;
+  if (!isRecord(value)) return null;
+  if (!('fluctuation' in value) && !('baseCalories' in value)) {
+    const settings = { ...value, fluctuation: null };
+    return validateSettings(settings) ? settings : null;
+  }
+  if (!legacyKeys.every((key) => key in value)) return null;
   const { goalWeight, age, height, sex, activity, baseCalories } = value;
-  const settings = { goalWeight, targetCalories: baseCalories, age, height, sex, activity };
+  const settings = { goalWeight, targetCalories: baseCalories, age, height, sex, activity, fluctuation: null };
   return validateSettings(settings) ? settings : null;
 }
 function latestLocalDay(): string {
@@ -102,7 +107,7 @@ function getState(database: DatabaseSync): State {
       weight: weight === null ? null : Number(weight),
       calories: calories === null ? null : Number(calories),
     }));
-  return { settings: row ? JSON.parse(row.value) as Settings : null, entries };
+  return { settings: row ? normalizeSettings(JSON.parse(row.value)) : null, entries };
 }
 function normalizeBackup(value: unknown): State | null {
   if (!isRecord(value) || !Array.isArray(value.entries)) return null;
