@@ -1,9 +1,9 @@
-import type { Entry } from './types.js';
+import type { Point } from './types.js';
 
 interface ChartData {
-  entries: Entry[];
-  trend: Entry[];
-  projected: Entry[];
+  entries: Point[];
+  trend: Point[];
+  projected: Point[];
   goalWeight: number | null;
   goalDate: string | null;
   today: string;
@@ -144,9 +144,9 @@ export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (da
       ctx.fillText(label, col > right - 52 ? col - 4 : col + 4, labelY);
     }
     marker(today, 'Heute', colors.muted, 10);
-    if (data.goalDate) marker(timeOf(data.goalDate), 'Zieldatum', colors.goal, 24);
+    if (data.goalDate) marker(timeOf(data.goalDate), 'Ziel erreicht', colors.goal, 24);
 
-    function draw(entries: Entry[], stroke: string, size: number, dash: number[] = []): void {
+    function draw(entries: Point[], stroke: string, size: number, dash: number[] = []): void {
       if (!ctx || !entries.length) return;
       ctx.strokeStyle = stroke;
       ctx.lineWidth = size;

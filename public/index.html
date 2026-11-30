@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#111916">
-  <meta name="description" content="Lokales Gewichtsprotokoll mit Kalorienplanung und Gewichtsprognose.">
+  <meta name="description" content="Lokales Gewichts- und Kalorientagebuch mit Bedarfsschätzung und Prognose.">
   <title>Cutterio · Gewichtstagebuch</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -16,7 +16,7 @@
       <a class="brand" href="#start" aria-label="Cutterio Startseite"><span class="brand-mark" aria-hidden="true"></span>Cutterio</a>
       <nav aria-label="Hauptnavigation">
         <a href="#verlauf">Verlauf</a>
-        <a href="#plan">Kalorienplan</a>
+        <a href="#plan">Plan</a>
         <a href="#protokoll">Protokoll</a>
       </nav>
       <a class="export" href="/api/export" download>Export <span class="download-mark" aria-hidden="true"></span></a>
@@ -27,65 +27,72 @@
     <div class="hero">
       <div>
         <h1>Gewichtstagebuch</h1>
-        <p>Gewicht erfassen, Kalorien planen und den Trend verfolgen.</p>
+        <p>Gewicht und Kalorien erfassen. Cutterio schätzt daraus deinen Bedarf und sagt dir, wann du nachjustieren solltest.</p>
       </div>
       <time id="today-label" class="today"></time>
     </div>
 
     <div class="load-error" id="load-error" role="alert" hidden>
-      <span>Die Daten konnten nicht geladen werden.</span>
-      <button id="reload" type="button" class="secondary">Neu laden</button>
+      <span id="load-error-text">Die Daten konnten nicht geladen werden.</span>
+      <button id="reload" type="button" class="secondary">Erneut versuchen</button>
     </div>
 
     <dl class="overview" aria-label="Übersicht">
       <div class="metric">
-        <dt>Letzte Messung</dt>
-        <dd class="metric-value" id="latest-value">—</dd>
-        <dd class="metric-note" id="latest-note">Noch kein Eintrag</dd>
-      </div>
-      <div class="metric">
         <dt>7-Tage-Trend</dt>
         <dd class="metric-value" id="trend-value">—</dd>
-        <dd class="metric-note" id="trend-note">Ø der jüngsten Messungen</dd>
+        <dd class="metric-note" id="trend-note">Noch keine Messung</dd>
       </div>
       <div class="metric">
-        <dt>Zielgewicht</dt>
-        <dd class="metric-value" id="goal-value">—</dd>
-        <dd class="metric-note" id="goal-note">Noch kein Ziel</dd>
+        <dt>Erhaltungsbedarf</dt>
+        <dd class="metric-value" id="tdee-value">—</dd>
+        <dd class="metric-note" id="tdee-note">Profil oder Kalorien eintragen</dd>
       </div>
       <div class="metric metric-plan">
-        <dt>Kalorien im Plan</dt>
+        <dt>Kalorienziel</dt>
         <dd class="metric-value" id="calorie-value">—</dd>
-        <dd class="metric-note" id="calorie-note">Ø pro Tag</dd>
+        <dd class="metric-note" id="calorie-note">Noch kein Plan</dd>
+      </div>
+      <div class="metric">
+        <dt>Ziel</dt>
+        <dd class="metric-value" id="goal-value">—</dd>
+        <dd class="metric-note" id="goal-note">Noch kein Ziel</dd>
       </div>
     </dl>
 
     <div class="dashboard">
       <section class="panel entry-panel" aria-labelledby="entry-title">
-        <h2 id="entry-title">Gewicht eintragen</h2>
-        <form id="entry-form">
+        <h2 id="entry-title">Tag eintragen</h2>
+        <form id="entry-form" novalidate>
+          <label>Datum<input name="date" type="date" min="1900-01-01" required></label>
           <div class="entry-fields">
-            <label>Datum<input name="date" type="date" min="1900-01-01" required></label>
-            <label>Gewicht in kg<input name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="z. B. 82,5" required></label>
+            <label>Gewicht in kg<input name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="z. B. 82,5"></label>
+            <label>Kalorien<input name="calories" type="number" min="0" max="15000" step="1" inputmode="numeric" placeholder="kcal"></label>
           </div>
-          <button type="submit" class="primary" id="entry-submit" disabled>Eintrag speichern</button>
-          <button type="button" class="plain" id="cancel-edit" hidden>Bearbeitung abbrechen</button>
+          <button type="submit" class="primary" id="entry-submit" disabled>Speichern</button>
           <p class="form-status" id="entry-status" role="status"></p>
         </form>
+      </section>
+
+      <section class="panel adjust-panel" aria-labelledby="adjust-title">
+        <h2 id="adjust-title">Kalorien anpassen</h2>
+        <p class="empty-note" id="adjust-empty">Mit Plan und einer Gewichtsmessung siehst du hier, ab wann du die Kalorien senken solltest.</p>
+        <ol id="adjust-list" class="schedule-list" hidden></ol>
+        <p class="section-note" id="adjust-note" hidden></p>
       </section>
 
       <section class="panel chart-panel" id="verlauf" aria-labelledby="chart-title">
         <div class="panel-top chart-top">
           <h2 id="chart-title">Gewichtsverlauf</h2>
-          <label class="chart-range">Verlauf
+          <label class="chart-range">Zeitraum
             <select id="chart-range">
               <option value="28">4 Wochen</option>
               <option value="84" selected>12 Wochen</option>
-              <option value="0">Alle Einträge</option>
+              <option value="0">Alles</option>
             </select>
           </label>
         </div>
-        <p class="chart-caption" id="forecast-caption">Mit einem Kalorienplan erscheint hier deine Prognose.</p>
+        <p class="chart-caption" id="forecast-caption">Mit einem Plan erscheint hier deine Prognose.</p>
         <ul class="legend" aria-label="Legende">
           <li><span class="sample measured"></span>Messung</li>
           <li><span class="sample trend"></span>7-Tage-Trend</li>
@@ -94,39 +101,26 @@
         </ul>
         <canvas id="weight-chart" tabindex="0" role="img" aria-label="Diagramm zum Gewichtsverlauf" aria-describedby="chart-details">Gewichtsmessungen stehen im Protokoll.</canvas>
         <p id="chart-details" class="chart-details" aria-live="polite"></p>
-        <p id="deadline-result" class="deadline" hidden></p>
-      </section>
-
-      <section class="panel schedule-panel" aria-labelledby="schedule-title">
-        <div class="panel-top">
-          <h2 id="schedule-title">Nächste 7 Tage</h2>
-          <span class="panel-unit">kcal</span>
-        </div>
-        <p class="empty-note" id="schedule-empty">Sobald du einen Kalorienplan anlegst, findest du hier deine Tageswerte.</p>
-        <ul id="schedule-list" class="schedule-list" hidden></ul>
       </section>
     </div>
 
     <section class="panel plan-panel" id="plan" aria-labelledby="plan-title">
       <div class="panel-top">
         <div>
-          <h2 id="plan-title">Kalorienplan</h2>
-          <p class="section-note">Lege dein Ziel und deine Tageskalorien fest.</p>
+          <h2 id="plan-title">Plan</h2>
+          <p class="section-note">Ziel, Tageskalorien und Profil für die Startschätzung.</p>
         </div>
-        <span id="preview-label" class="preview-label" hidden>Ungespeicherte Vorschau</span>
       </div>
-
       <form id="plan-form">
         <div class="plan-grid">
           <fieldset>
             <legend>Ziel</legend>
             <label>Zielgewicht in kg<input name="goalWeight" type="number" min="20" max="500" step="0.1" inputmode="decimal" required></label>
-            <label>Zieldatum <span class="optional">(optional)</span><input name="goalDate" type="date" min="1900-01-01" max="9999-12-31"></label>
-            <label>Prognosedauer in Wochen<input name="horizonWeeks" type="number" min="4" max="52" value="12" required></label>
+            <label>Kalorien pro Tag<input name="targetCalories" type="number" min="800" max="10000" step="1" inputmode="numeric" required></label>
+            <p class="energy-result" id="rate-hint"></p>
           </fieldset>
-
           <fieldset>
-            <legend>Energiebedarf</legend>
+            <legend>Profil</legend>
             <div class="field-pair">
               <label>Alter<input name="age" type="number" min="18" max="120" inputmode="numeric" required></label>
               <label>Größe in cm<input name="height" type="number" min="100" max="250" step="0.1" inputmode="decimal" required></label>
@@ -135,27 +129,16 @@
               <option value="">Auswählen</option><option value="female">Weiblich</option><option value="male">Männlich</option>
             </select></label>
             <label>Aktivitätsfaktor<input name="activity" type="number" min="1" max="3" step="0.01" value="1.40" inputmode="decimal" aria-describedby="activity-note" required></label>
-            <small id="activity-note">Zum Beispiel 1,4 bei überwiegend sitzendem Alltag.</small>
-            <label>Eigener Gesamtbedarf <span class="optional">(optional)</span><input name="maintenance" type="number" min="1000" max="10000" inputmode="numeric" placeholder="kcal pro Tag"></label>
-            <p class="energy-result" id="energy-result">Für die Berechnung ist eine Gewichtsmessung nötig.</p>
+            <small id="activity-note">1,2 kaum Bewegung · 1,4 Büro mit etwas Sport · 1,6 aktiv. Wird nur genutzt, bis genug Kalorien eingetragen sind.</small>
           </fieldset>
-
           <fieldset>
-            <legend>Kalorienverteilung</legend>
-            <label>Strategie<select name="strategy">
-              <option value="constant">Jeden Tag gleich</option>
-              <option value="refeed">Refeed-Tage</option>
-              <option value="custom">Für jeden Wochentag</option>
-            </select></label>
-            <div id="base-fields">
-              <label id="base-label">Kalorien pro Tag<input name="baseCalories" type="number" min="1000" max="10000" inputmode="numeric" required></label>
-            </div>
-            <div id="refeed-fields" hidden>
-              <label>Kalorien an Refeed-Tagen<input name="refeedCalories" type="number" min="1000" max="10000" inputmode="numeric" required disabled></label>
-              <p class="days-label" id="refeed-label">Refeed-Tage</p>
-              <div id="refeed-days" class="weekday-toggle" role="group" aria-labelledby="refeed-label"></div>
-            </div>
-            <div id="custom-fields" class="custom-days" hidden></div>
+            <legend>Bedarf</legend>
+            <dl class="energy-table" id="energy-table">
+              <div><dt>Formel</dt><dd id="energy-formula">—</dd></div>
+              <div><dt>Aus deinen Daten</dt><dd id="energy-observed">—</dd></div>
+              <div><dt>Verwendet</dt><dd id="energy-used">—</dd></div>
+            </dl>
+            <p class="section-note" id="energy-note"></p>
           </fieldset>
         </div>
         <div class="plan-actions">
@@ -163,23 +146,10 @@
           <p class="form-status" id="plan-status" role="status"></p>
         </div>
       </form>
-      <details class="comparison" id="strategy-comparison" hidden>
-        <summary>Strategien vergleichen</summary>
-        <p>Alle Strategien verwenden dasselbe Startgewicht und Ziel. Wähle oben eine Strategie, um ihre Tageswerte zu ändern.</p>
-        <table aria-label="Vergleich der Kalorienstrategien">
-          <thead><tr>
-            <th scope="col">Strategie</th>
-            <th scope="col">Ø kcal/Tag</th>
-            <th scope="col">Zieltermin</th>
-            <th scope="col" id="comparison-weight">Prognose</th>
-          </tr></thead>
-          <tbody id="comparison-body"></tbody>
-        </table>
-        <p id="comparison-no-weight" hidden>Trage eine Messung ein, um Zieltermin und Gewicht zu schätzen.</p>
-      </details>
       <details class="method">
-        <summary>Wie wird die Prognose berechnet?</summary>
-        <p>Der Trend mittelt die vorhandenen Messungen der letzten sieben Kalendertage. Die Prognose nimmt den jüngsten Trendwert als Startwert für heute und simuliert das Gewicht Tag für Tag anhand der geplanten Kalorien. Der Kalorienbedarf basiert auf der Mifflin-St.-Jeor-Formel und dem Aktivitätsfaktor. Ein eigener Gesamtbedarf dient bei Bedarf als Ausgangswert. Die Kurve ist eine grobe Schätzung. Faktoren wie Wasserschwankungen und Stoffwechselanpassungen werden im Modell nicht abgebildet.</p>
+        <summary>Wie wird gerechnet?</summary>
+        <p><strong>Bedarf aus deinen Daten:</strong> Aus den letzten 28 Tagen nimmt Cutterio den Durchschnitt deiner eingetragenen Kalorien und die Steigung der Gewichtsmessungen. Ein Kilo Körpergewicht entspricht etwa 7.700 kcal. Durchschnitt minus die gespeicherte bzw. freigesetzte Energie ergibt deinen tatsächlichen Verbrauch. Bis drei Wochen Daten vorliegen, wird er mit der Mifflin-St.-Jeor-Formel × Aktivitätsfaktor gemischt.</p>
+        <p><strong>Sinkender Bedarf:</strong> Pro verlorenem Kilo sinkt der Tagesbedarf um etwa 22 kcal (Hall et al., Lancet 2011). Weicht dein Defizit dadurch um 100 kcal vom geplanten ab, schlägt Cutterio eine Anpassung in 50er-Schritten vor, nie unter 1.200 kcal. Die Prognose geht davon aus, dass du diese Anpassungen umsetzt. Wasserschwankungen und Stoffwechselanpassung bildet das Modell nicht ab. Deine eingetragenen Daten korrigieren die Schätzung laufend.</p>
       </details>
     </section>
 
@@ -188,9 +158,9 @@
         <h2 id="log-title">Protokoll</h2>
         <span class="panel-unit" id="entry-count"></span>
       </div>
-      <p class="empty-note" id="log-empty">Deine Gewichtsmessungen erscheinen hier.</p>
+      <p class="empty-note" id="log-empty">Deine Einträge erscheinen hier.</p>
       <table id="log-table" hidden>
-        <thead><tr><th scope="col">Datum</th><th scope="col">Gewicht</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Datum</th><th scope="col">Gewicht</th><th scope="col">Kalorien</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody id="log-body"></tbody>
       </table>
       <div id="log-pages" class="log-pages" hidden>
@@ -198,16 +168,16 @@
         <span id="log-position"></span>
         <button type="button" id="log-older" class="secondary">Ältere</button>
       </div>
+      <p class="form-status" id="log-status" role="status"></p>
       <details class="method">
-        <summary>JSON-Sicherung importieren</summary>
-        <p>Der Import ergänzt fehlende Messungen und übernimmt den Kalorienplan, wenn noch keiner gespeichert ist.</p>
+        <summary>Sicherung importieren</summary>
+        <p>Der Import ergänzt fehlende Tage und Werte und übernimmt den Plan nur, wenn noch keiner gespeichert ist. Vorhandene Werte bleiben unverändert.</p>
         <form id="import-form" class="import-form">
           <label>Cutterio-Export<input name="backup" type="file" accept=".json,application/json" required></label>
           <button type="submit" class="secondary" id="import-submit" disabled>Importieren</button>
         </form>
         <p class="form-status" id="import-status" role="status"></p>
       </details>
-      <p class="form-status" id="log-status" role="status"></p>
     </section>
   </main>
   <footer class="shell footer">

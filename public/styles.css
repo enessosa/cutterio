@@ -61,6 +61,16 @@ nav a:hover, .export:hover { color: var(--green); text-decoration: underline; te
 .dashboard { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .panel { min-width: 0; padding: 20px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
 .chart-panel { grid-column: 1; grid-row: 1 / span 2; align-self: stretch; }
+.entry-panel label + .entry-fields { margin-top: .6rem; }
+.entry-panel > form > label { margin-top: .85rem; }
+.schedule-list li.is-floor small { color: var(--orange); }
+.energy-table { display: grid; gap: .35rem; font-size: .9rem; }
+.energy-table div { display: flex; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+.energy-table dt { color: var(--muted); }
+.energy-table dd { font-variant-numeric: tabular-nums; font-weight: 650; }
+.energy-table div:last-child dd { color: var(--green); }
+#energy-note { margin-top: .6rem; font-size: .84rem; }
+.method p + p { margin-top: .5rem; }
 .panel-top { display: flex; align-items: center; justify-content: space-between; gap: .65rem; }
 .chart-caption, .section-note { margin-top: .3rem; color: var(--muted); font-size: .94rem; }
 .chart-range { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
@@ -73,7 +83,6 @@ nav a:hover, .export:hover { color: var(--green); text-decoration: underline; te
 .target { border-color: var(--orange); border-top-style: dashed; }
 #weight-chart { display: block; width: 100%; height: 295px; max-width: 100%; margin-top: .4rem; border-radius: 4px; }
 .chart-details { min-height: 1.35rem; margin-top: .25rem; font-size: .875rem; color: var(--muted); }
-.deadline { margin-top: .8rem; color: var(--orange); font-size: .9rem; }
 .entry-fields { display: grid; grid-template-columns: 1.12fr 1fr; gap: .6rem; margin: .85rem 0 .7rem; }
 label { display: block; font-size: .9rem; font-weight: 635; }
 input:not([type="checkbox"]), select {
@@ -106,7 +115,6 @@ input:user-invalid, select:user-invalid { border-color: var(--orange); }
 .plain { color: var(--green); background: transparent; }
 .plain:hover:not(:disabled) { text-decoration: underline; }
 .entry-panel .primary { width: 100%; }
-.entry-panel .plain { width: 100%; margin-top: .25rem; }
 .form-status { font-size: .88rem; color: var(--green); }
 .form-status:not(:empty) { margin-top: .5rem; }
 .form-status[data-error] { color: var(--orange); }
@@ -120,7 +128,6 @@ input:user-invalid, select:user-invalid { border-color: var(--orange); }
 .schedule-list strong { font-variant-numeric: tabular-nums; font-weight: 650; }
 .schedule-list .is-today { color: var(--green); font-weight: 700; }
 .plan-panel, .log-panel { margin-top: 16px; }
-.preview-label { color: var(--orange); font-size: .85rem; text-align: right; }
 .plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: .9rem; }
 fieldset { margin: 0; padding: .7rem 13px 13px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 legend { font-size: .93rem; padding-inline: .27rem; font-weight: 700; }
@@ -131,13 +138,6 @@ fieldset > :last-child { margin-bottom: 0; }
 .optional, fieldset small { color: var(--muted); font-weight: 450; }
 fieldset small { display: block; margin: -.35rem 0 .65rem; font-size: .82rem; }
 .energy-result { margin-top: .65rem; font-size: .84rem; color: var(--green); }
-.days-label { font-size: .875rem; font-weight: 630; margin-bottom: .3rem; }
-.weekday-toggle { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.weekday-toggle label { margin: 0; border: 1px solid var(--control-border); min-height: 37px; border-radius: 6px; text-align: center; align-content: center; cursor: pointer; }
-.weekday-toggle label:has(:checked) { color: var(--green); background: var(--green-surface); border-color: var(--green-border); }
-.weekday-toggle label:has(:focus-visible) { outline: 2px solid var(--green); outline-offset: 2px; }
-.custom-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .6rem; }
-.custom-days label { margin: 0; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; margin-top: .8rem; }
 .plan-actions .form-status { margin: 0; }
 .method { margin-top: .9rem; color: var(--muted); font-size: .9rem; }
@@ -188,14 +188,6 @@ td .delete { color: var(--orange); }
   th, td { padding-right: .25rem; }
   td .plain { padding-inline: .24rem; font-size: .84rem; }
 }
-
-.comparison { margin-top: 1rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 8px; }
-.comparison summary { font-weight: 650; }
-.comparison p { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
-.comparison table { font-size: .9rem; }
-.comparison td, .comparison th { text-align: right; padding: .4rem .3rem; }
-.comparison th:first-child { text-align: left; }
-.comparison th[aria-current="true"] { color: var(--green); }
 
 .import-form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin-top: .65rem; }
 .import-form label { max-width: 100%; }
