@@ -188,3 +188,11 @@ td .delete { color: var(--orange); }
   th, td { padding-right: .25rem; }
   td .plain { padding-inline: .24rem; font-size: .84rem; }
 }
+
+.comparison { margin-top: 1rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 8px; }
+.comparison summary { font-weight: 650; }
+.comparison p { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
+.comparison table { font-size: .9rem; }
+.comparison td, .comparison th { text-align: right; padding: .4rem .3rem; }
+.comparison th:first-child { text-align: left; }
+.comparison th[aria-current="true"] { color: var(--green); }

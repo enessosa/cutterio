@@ -1,5 +1,5 @@
 import { mountChart } from './chart.js';
-import { addDays, caloriesForDay, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday } from './model.js';
+import { addDays, averageCalories, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, todayISO, weekday } from './model.js';
 import type { Entry, Settings, State } from './types.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -176,6 +176,33 @@ function renderSchedule(settings: Settings | null): void {
   }
 }
 
+function renderComparison(settings: Settings | null, startWeight?: number): void {
+  const panel = element<HTMLDetailsElement>('strategy-comparison');
+  panel.hidden = !settings;
+  if (!settings || !panel.open) return;
+  const body = element<HTMLTableSectionElement>('comparison-body');
+  body.replaceChildren();
+  text('comparison-weight', settings.goalDate ? 'Am Zieldatum' : `Nach ${settings.horizonWeeks} Wo.`);
+  const names: Record<Settings['strategy'], string> = { constant: 'Konstant', refeed: 'Refeed', custom: 'Individuell' };
+  for (const result of compareStrategies(settings, today, startWeight)) {
+    const row = body.insertRow();
+    const label = document.createElement('th');
+    label.scope = 'row';
+    label.textContent = names[result.strategy];
+    if (result.strategy === settings.strategy) {
+      label.setAttribute('aria-current', 'true');
+      label.title = 'Aktive Strategie';
+    }
+    row.append(label);
+    row.insertCell().textContent = calorieFormat.format(result.calories);
+    const goal = row.insertCell();
+    goal.textContent = result.goal ? (result.goal === today ? 'Heute' : shortDate.format(dateObject(result.goal))) : '—';
+    if (result.goal) goal.title = longDate.format(dateObject(result.goal));
+    row.insertCell().textContent = result.weight === undefined ? '—' : kg(result.weight);
+  }
+  element('comparison-no-weight').hidden = startWeight !== undefined;
+}
+
 function renderDashboard(): void {
   const entries = state.entries.filter((entry) => entry.date <= today);
   const trend = rollingTrend(entries);
@@ -193,9 +220,7 @@ function renderDashboard(): void {
   text('goal-note', settings?.goalDate ? `Zieldatum ${shortDate.format(dateObject(settings.goalDate))}` : settings ? 'Ohne Zieldatum' : 'Noch kein Ziel');
   element('preview-label').hidden = draft === null;
 
-  const weekCalories = settings ? Array.from({ length: 7 }, (_, index) => caloriesForDay(settings, addDays(today, index))) : [];
-  const average = weekCalories.reduce((sum, value) => sum + value, 0) / 7;
-  text('calorie-value', settings ? `${calorieFormat.format(average)} kcal` : '—');
+  text('calorie-value', settings ? `${calorieFormat.format(averageCalories(settings, today))} kcal` : '—');
 
   const profile = readProfile();
   const measured = latestTrend?.weight;
@@ -243,6 +268,7 @@ function renderDashboard(): void {
     today,
   });
   renderSchedule(settings);
+  renderComparison(settings, latestTrend?.weight);
 }
 
 function resetEntry(): void {
@@ -373,6 +399,9 @@ planForm.addEventListener('input', () => {
   if (ready) renderDashboard();
 });
 chartRange.addEventListener('change', renderDashboard);
+element('strategy-comparison').addEventListener('toggle', () => {
+  if (element<HTMLDetailsElement>('strategy-comparison').open) renderDashboard();
+});
 element('cancel-edit').addEventListener('click', () => { resetEntry(); status('entry-status', ''); });
 element('log-newer').addEventListener('click', () => { logPage -= 1; renderLog(); });
 element('log-older').addEventListener('click', () => { logPage += 1; renderLog(); });

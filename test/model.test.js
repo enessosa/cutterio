@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, caloriesForDay, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, weekday } from '../dist/src/model.js';
+import { addDays, caloriesForDay, compareStrategies, forecast, goalReached, maintenanceEnergy, restingEnergy, rollingTrend, weekday } from '../dist/src/model.js';
 
 const settings = (overrides = {}) => ({
   goalWeight: 70, goalDate: null, age: 30, height: 170, sex: 'female', activity: 1.5,
@@ -45,4 +45,16 @@ test('goal crossing follows the direction from the starting point', () => {
   assert.equal(goalReached(s, [{ date: '2024-01-01', weight: 70 }, { date: '2024-01-02', weight: 68 }]), '2024-01-02');
   assert.equal(goalReached(settings({ goalWeight: 70 }), [{ date: '2024-01-01', weight: 70 }]), '2024-01-01');
   assert.equal(goalReached(settings({ goalWeight: 75 }), [{ date: '2024-01-01', weight: 70 }, { date: '2024-01-02', weight: 74 }]), null);
+});
+
+
+test('compares the same deadline across calorie strategies', () => {
+  const plan = settings({ maintenance: 2300, goalDate: '2024-06-07', baseCalories: 1800,
+    refeedDays: [0, 1], refeedCalories: 2150, customCalories: Array(7).fill(2300) });
+  const result = compareStrategies(plan, '2024-06-03', 80);
+  assert.deepEqual(result.map((row) => row.calories), [1800, 1900, 2300]);
+  assert.ok(result[0].weight < result[1].weight);
+  assert.ok(result[1].weight < result[2].weight);
+  assert.equal(result[2].weight, 80);
+  assert.ok(compareStrategies(plan, '2024-06-03').every((row) => row.weight === undefined && row.goal === null));
 });

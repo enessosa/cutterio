@@ -105,3 +105,25 @@ export function goalReached(settings: Settings, points: Entry[]): string | null 
   }
   return null;
 }
+
+
+export function averageCalories(settings: Settings, date: string): number {
+  let total = 0;
+  for (let day = 0; day < 7; day += 1) total += caloriesForDay(settings, addDays(date, day));
+  return total / 7;
+}
+
+export function compareStrategies(settings: Settings, today: string, startWeight?: number) {
+  const evaluationDate = settings.goalDate ?? addDays(today, settings.horizonWeeks * 7);
+  const strategies: Settings['strategy'][] = ['constant', 'refeed', 'custom'];
+  return strategies.map((strategy) => {
+    const plan = { ...settings, strategy };
+    const points = startWeight === undefined ? [] : forecast(plan, { date: today, weight: startWeight });
+    return {
+      strategy,
+      calories: averageCalories(plan, today),
+      goal: goalReached(plan, points),
+      weight: points.find((point) => point.date === evaluationDate)?.weight,
+    };
+  });
+}
