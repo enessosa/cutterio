@@ -61,6 +61,37 @@ test('validates, saves, and exports settings and entries', async () => {
   assert.deepEqual((await json('/api/state')).body, result.body);
 });
 
+test('moves edited entries to another date and rejects occupied destinations', async () => {
+  const editing = createServer(':memory:');
+  await new Promise((resolve) => editing.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${editing.address().port}`;
+  const save = (path, body) => fetch(`${base}${path}`, {
+    method: 'PUT', headers: { Origin: base, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    await save('/api/entries', { date: '2026-03-10', weight: 82.4, calories: 2100 });
+    await save('/api/entries', { date: '2026-03-12', weight: 81, calories: 2000 });
+
+    let response = await save('/api/entries/2026-03-10', { date: '2026-03-11', weight: 80.5, calories: 1900 });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).entries, [
+      { date: '2026-03-11', weight: 80.5, calories: 1900 },
+      { date: '2026-03-12', weight: 81, calories: 2000 },
+    ]);
+
+    response = await save('/api/entries/2026-03-11', { date: '2026-03-12', weight: 79, calories: 1800 });
+    assert.equal(response.status, 409);
+    assert.deepEqual((await response.json()).error, 'Für das gewählte Datum gibt es bereits einen Eintrag.');
+    assert.deepEqual((await (await fetch(`${base}/api/state`)).json()).entries[0], { date: '2026-03-11', weight: 80.5, calories: 1900 });
+
+    response = await save('/api/entries/2026-03-11', { date: '2026-03-11', weight: 80, calories: 1850 });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).entries[0], { date: '2026-03-11', weight: 80, calories: 1850 });
+  } finally {
+    await new Promise((resolve, reject) => editing.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test('rejects invalid values and cross-origin writes, then deletes an entry', async () => {
   let result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2026-02-30', weight: 90 }) });
   assert.equal(result.response.status, 400);
