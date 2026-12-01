@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#eceef8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1024" media="(prefers-color-scheme: dark)">
   <meta name="description" content="Dein Gewicht. Dein Rhythmus. Cutterio verbindet Messungen, Tageszeitanalyse und deinen persönlichen Plan.">
   <title>Cutterio · Übersicht</title>
   <link rel="stylesheet" href="/styles.css">
@@ -14,16 +14,16 @@
 <body>
   <a class="skip" href="#content">Zum Inhalt</a>
   <div class="shell">
-    <header class="header"><a class="brand" href="#uebersicht"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V9m7 10V5m7 10V9"/></svg>Cutterio</a><span>Dein persönlicher Überblick</span></header>
-    <div class="title-row"><div><a id="back" href="#uebersicht" hidden>‹ Übersicht</a><p id="eyebrow" class="eyebrow"></p><h1 id="title" tabindex="-1">Übersicht</h1></div><button id="add" class="add" aria-label="Daten hinzufügen" disabled>+</button></div>
+    <header class="header"><a class="brand" href="#uebersicht"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V9m7 10V5m7 10V9"/></svg>Cutterio</a></header>
+    <div class="title-row"><div><a id="back" href="#uebersicht" hidden>‹ Übersicht</a><p id="eyebrow" class="eyebrow"></p><h1 id="title" tabindex="-1">Übersicht</h1></div><button id="add" class="add" aria-label="Daten hinzufügen" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <p id="notice" role="status" class="notice"></p>
     <main id="content" aria-busy="true"><section class="card loading"><p>Deine Übersicht wird geladen …</p></section></main>
-    <footer>Für deinen Alltag. Mit deinen Daten.<br><span>Gespeichert auf deinem Cutterio-Rechner.</span></footer>
+    <footer>Deine Daten bleiben auf deinem Cutterio-Server.</footer>
   </div>
   <nav class="tabs" aria-label="Hauptnavigation">
     <a href="#uebersicht" data-tab="uebersicht"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Übersicht</a>
     <a href="#auswertung" data-tab="auswertung"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V12m7 8V4m7 16V8"/></svg>Auswertung</a>
-    <a href="#plan" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m12 12 7-7"/></svg>Plan</a>
+    <a href="#plan" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 21V4"/><path d="M5.5 4.5h11.2l-2.3 3.8 2.3 3.8H5.5"/></svg>Plan</a>
   </nav>
   <dialog id="sheet" aria-labelledby="sheet-title">
     <form id="measurement-form">

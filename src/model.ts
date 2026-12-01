@@ -317,64 +317,57 @@ export function timeOfDayAnalysis(measurements: readonly Measurement[]) {
       minHour: mean(spreads.map((day) => day.minHour)), maxHour: mean(spreads.map((day) => day.maxHour)) } : null,
   };
 }
-/** Mean daily shares (0..1), equally weighted days. Unknown-time and zero-total days
- * are excluded entirely: a legacy daily total must not look like a noon meal.
- */
-export function caloriesByHour(measurements: readonly Measurement[]) {
-  const days = new Map<string, Measurement[]>();
-  for (const item of measurements.filter((item) => item.kind === 'calories')) {
-    const date = dayOf(item.at);
-    const day = days.get(date) ?? [];
-    day.push(item);
-    days.set(date, day);
-  }
-  const shares = [...days.values()].filter((day) => day.every((item) => item.timeKnown)).flatMap((day) => {
-    const total = day.reduce((sum, item) => sum + item.value, 0);
-    if (total === 0) return [];
-    const amounts = TIME_BUCKETS.map(() => 0);
-    for (const item of day) amounts[bucketOf(item.at)] += item.value;
-    return [amounts.map((amount) => amount / total)];
-  });
-  return TIME_BUCKETS.map((bucket, i) => ({ ...bucket, days: shares.length,
-    share: shares.length ? mean(shares.map((day) => day[i])) : null }));
-}
-
-export type Period = 'T' | 'W' | 'M' | '6M' | 'J';
+export type Period = 'T' | 'W' | 'M' | '6M' | 'J' | 'Ziel';
 export interface ChartBucket { at: string; end: string; value: number; min: number; max: number; count: number }
-/** Calendar periods, with exclusive end; UTC arithmetic preserves local calendar dates across DST. */
-export function periodBounds(period: Period, anchor: string): { start: string; end: string } {
-  const date = new Date(parseDate(anchor));
-  const month = (delta: number) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + delta, 1)).toISOString().slice(0, 10);
-  if (period === 'T') return { start: anchor, end: addDays(anchor, 1) };
-  if (period === 'W') {
-    const start = addDays(anchor, -((date.getUTCDay() + 6) % 7));
-    return { start, end: addDays(start, 7) };
+export interface Bounds { start: string; end: string }
+const spans = { T: 1, W: 7, M: 30, '6M': 182, J: 365, Ziel: 90 };
+/** Rolling calendar dates, exclusive end. Intraday anchors may carry an hour offset. */
+export function periodBounds(period: Period, anchor: string): Bounds {
+  if (period === 'T' && anchor.length > 10) {
+    return { start: anchor, end: new Date(Date.parse(anchor + ':00Z') + DAY_MS).toISOString().slice(0, 16) };
   }
-  if (period === 'M') return { start: month(0), end: month(1) };
-  if (period === '6M') return { start: month(-5), end: month(1) };
-  return { start: `${date.getUTCFullYear()}-01-01`, end: `${date.getUTCFullYear() + 1}-01-01` };
+  return { start: addDays(dayOf(anchor), -(spans[period] - 1)), end: addDays(dayOf(anchor), 1) };
 }
-export function shiftPeriod(period: Period, anchor: string, direction: number): string {
-  const { start } = periodBounds(period, anchor);
-  if (period === 'T' || period === 'W') return addDays(start, direction * (period === 'T' ? 1 : 7));
-  const date = new Date(parseDate(anchor));
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + direction * (period === 'M' ? 1 : period === '6M' ? 6 : 12), 1)).toISOString().slice(0, 10);
+/** Readable history plus the entire forecast, with a small right margin. */
+export function goalBounds(first: string | undefined, today: string, goal: string | null): Bounds | null {
+  if (!first || !goal) return null;
+  return { start: first > addDays(today, -89) ? first : addDays(today, -89), end: addDays(goal > today ? goal : today, 3) };
+}
+/** Shift by periods or whole buckets; months preserve the day where possible. */
+export function shiftPeriod(period: Period, anchor: string, direction: number, unit: 'period' | 'bucket' = 'period'): string {
+  const count = Math.round(direction);
+  if (period === 'T') {
+    const time = Date.parse(dayOf(anchor) + 'T' + (anchor.slice(11) || '00:00') + ':00Z');
+    const result = new Date(time + count * (unit === 'bucket' ? DAY_MS / 24 : DAY_MS)).toISOString().slice(0, 16);
+    return result.endsWith('T00:00') ? result.slice(0, 10) : result;
+  }
+  if (unit === 'bucket' && period === 'J') {
+    const date = new Date(parseDate(dayOf(anchor)));
+    const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + count + 1, 0));
+    return new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), Math.min(date.getUTCDate(), last.getUTCDate()))).toISOString().slice(0, 10);
+  }
+  return addDays(dayOf(anchor), count * (unit === 'period' ? spans[period] : period === '6M' ? 7 : 1));
+}
+/** Convert a fractional drag (days) into whole bucket steps. */
+export function snapBuckets(period: Period, days: number): number {
+  return Math.round(days / (period === 'T' ? 1 / 24 : period === '6M' ? 7 : period === 'J' ? 365 / 12 : 1));
 }
 /** Larger weight buckets average daily means, so frequent weighing never overweights a day. */
-export function aggregatePeriod(measurements: readonly Measurement[], kind: Measurement['kind'], period: Period, anchor: string): ChartBucket[] {
-  const { start, end } = periodBounds(period, anchor);
-  const items = measurements.filter((m) => m.kind === kind && dayOf(m.at) >= start && dayOf(m.at) < end).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
+export function aggregatePeriod(measurements: readonly Measurement[], kind: Measurement['kind'], period: Period, anchor: string, bounds = periodBounds(period, anchor)): ChartBucket[] {
+  const { start, end } = bounds;
+  const items = measurements.filter((m) => m.kind === kind && m.at >= start && m.at < end).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
   if (period === 'T') return items.filter((m) => m.timeKnown).map((m) => ({ at: m.at, end: m.at, value: m.value, min: m.value, max: m.value, count: 1 }));
   const groups = new Map<string, Measurement[]>();
   for (const item of items) {
     const day = dayOf(item.at);
-    const key = period === 'J' ? day.slice(0, 7) + '-01' : period === '6M' ? periodBounds('W', day).start : day;
+    const key = period === 'J' ? day.slice(0, 7) + '-01' : period === '6M' ? addDays(day, -((new Date(parseDate(day)).getUTCDay() + 6) % 7)) : day;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   return [...groups].map(([key, group]) => {
     const values = group.map((m) => m.value);
     const daily = dailyEntries(group);
-    return { at: key < start ? start : key, end: period === 'J' ? periodBounds('M', key).end : addDays(key, period === '6M' ? 7 : 1),
+    const bucketEnd = period === 'J' ? new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 1)).toISOString().slice(0, 10) : addDays(key, period === '6M' ? 7 : 1);
+    return { at: key < start ? start : key, end: bucketEnd > end ? end : bucketEnd,
       value: kind === 'weight' ? mean(daily.map((d) => d.weight!)) : values.reduce((a, b) => a + b, 0),
       min: Math.min(...values), max: Math.max(...values), count: group.length };
   });

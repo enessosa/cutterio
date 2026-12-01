@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  dailyEntries, dayOf, nowLocalMinute, timeOfDayAnalysis, caloriesByHour, addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
+  dailyEntries, dayOf, nowLocalMinute, timeOfDayAnalysis, addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
   estimateFluctuation, MIN_CALORIES, rollingTrend, simulateReadings, TDEE_PER_KG, weekOverWeek, weights,
 } from '../dist/src/model.js';
 
@@ -175,28 +175,30 @@ test('time bucket boundaries cover all hours including the overnight bucket', ()
   assert.equal(timeOfDayAnalysis([]).intradaySpread, null);
 });
 
-test('calorie shares weight days equally and exclude unknown times and zero totals', () => {
-  const items = [measurement('calories', 100, '2024-01-01T08:00'), measurement('calories', 300, '2024-01-01T21:00'),
-    measurement('calories', 1000, '2024-01-02T08:00'), measurement('calories', 0, '2024-01-03T08:00'),
-    measurement('calories', 2000, '2024-01-04T12:00', false)];
-  const result = caloriesByHour(items);
-  assert.equal(result[1].share, 0.625);
-  assert.equal(result[5].share, 0.375);
-  assert.equal(result[1].days, 2);
-  assert.equal(result.reduce((sum, bucket) => sum + bucket.share, 0), 1);
-  assert.ok(caloriesByHour([]).every((bucket) => bucket.share === null));
-});
-
-test('calendar periods cross leap days, Mondays and years without DST shifts', async () => {
-  const { periodBounds, shiftPeriod } = await import('../dist/src/model.js');
-  assert.deepEqual(periodBounds('W', '2024-03-31'), { start: '2024-03-25', end: '2024-04-01' });
-  assert.deepEqual(periodBounds('M', '2024-02-29'), { start: '2024-02-01', end: '2024-03-01' });
-  assert.deepEqual(periodBounds('6M', '2024-02-29'), { start: '2023-09-01', end: '2024-03-01' });
-  assert.deepEqual(periodBounds('J', '2024-12-31'), { start: '2024-01-01', end: '2025-01-01' });
-  assert.equal(shiftPeriod('M', '2024-03-31', -1), '2024-02-01');
-  assert.equal(shiftPeriod('T', '2024-03-01', -1), '2024-02-29');
-  assert.equal(shiftPeriod('6M', '2024-02-29', -1), '2023-08-01');
-  assert.equal(shiftPeriod('J', '2024-02-29', 1), '2025-02-01');
+test('rolling windows retain exact spans across leap days and DST', async () => {
+  const { periodBounds, shiftPeriod, snapBuckets, goalBounds } = await import('../dist/src/model.js');
+  for (const [period, span] of [['T', 1], ['W', 7], ['M', 30], ['6M', 182], ['J', 365]]) {
+    for (const anchor of ['2024-02-29', '2024-03-31', '2025-01-03']) {
+      const bounds = periodBounds(period, anchor);
+      assert.equal(bounds.end, addDays(anchor, 1));
+      assert.equal(daysBetween(bounds.start, bounds.end), span);
+      assert.equal(shiftPeriod(period, anchor, -1), addDays(anchor, -span));
+    }
+  }
+  assert.equal(shiftPeriod('W', '2024-03-31', -1, 'bucket'), '2024-03-30');
+  assert.equal(shiftPeriod('6M', '2024-03-31', 1, 'bucket'), '2024-04-07');
+  assert.equal(shiftPeriod('J', '2024-03-31', -1, 'bucket'), '2024-02-29');
+  assert.equal(shiftPeriod('T', '2024-03-31', -1, 'bucket'), '2024-03-30T23:00');
+  assert.deepEqual(periodBounds('T', '2024-03-30T23:00'), { start: '2024-03-30T23:00', end: '2024-03-31T23:00' });
+  assert.equal(snapBuckets('W', 1.6), 2);
+  assert.equal(snapBuckets('M', -1.6), -2);
+  assert.equal(snapBuckets('6M', 10), 1);
+  assert.equal(snapBuckets('J', 60), 2);
+  assert.equal(snapBuckets('T', 2.2 / 24), 2);
+  assert.equal(goalBounds(undefined, '2024-03-31', '2024-06-01'), null);
+  assert.equal(goalBounds('2024-01-01', '2024-03-31', null), null);
+  assert.deepEqual(goalBounds('2023-01-01', '2024-03-31', '2024-06-01'), { start: '2024-01-02', end: '2024-06-04' });
+  assert.deepEqual(goalBounds('2024-03-01', '2024-03-31', '2024-06-01'), { start: '2024-03-01', end: '2024-06-04' });
 });
 
 test('chart buckets preserve individual minutes, unknown-time semantics and daily weighting', async () => {
@@ -205,10 +207,10 @@ test('chart buckets preserve individual minutes, unknown-time semantics and dail
   const original = JSON.stringify(items);
   assert.equal(aggregatePeriod(items, 'weight', 'T', '2024-01-01').length, 2);
   assert.deepEqual(aggregatePeriod(items, 'weight', 'T', '2024-01-02'), []);
-  const daily = aggregatePeriod(items, 'weight', 'W', '2024-01-01');
+  const daily = aggregatePeriod(items, 'weight', 'W', '2024-01-07');
   assert.equal(daily[0].value, 81); assert.equal(daily[0].min, 80); assert.equal(daily[0].max, 82);
   assert.equal(daily[1].value, 90);
-  assert.equal(aggregatePeriod(items, 'weight', 'J', '2024-01-01')[0].value, 85.5);
+  assert.equal(aggregatePeriod(items, 'weight', 'J', '2024-01-31')[0].value, 85.5);
   assert.equal(aggregatePeriod(items, 'calories', 'M', '2024-01-01')[0].value, 500);
   assert.equal(aggregatePeriod(items, 'calories', 'T', '2024-01-01')[0].value, 0);
   assert.deepEqual(aggregatePeriod([], 'weight', 'J', '2024-01-01'), []);
@@ -217,7 +219,7 @@ test('chart buckets preserve individual minutes, unknown-time semantics and dail
 
 test('weekly six-month aggregates clip the first bucket to the period boundary', async () => {
   const { aggregatePeriod } = await import('../dist/src/model.js');
-  const buckets = aggregatePeriod([measurement('weight', 80, '2024-02-01T08:00'), measurement('weight', 82, '2024-02-04T20:00'), measurement('weight', 90, '2024-01-31T08:00')], 'weight', '6M', '2024-07-12');
+  const buckets = aggregatePeriod([measurement('weight', 80, '2024-02-01T08:00'), measurement('weight', 82, '2024-02-04T20:00'), measurement('weight', 90, '2024-01-31T08:00')], 'weight', '6M', '2024-07-31');
   assert.equal(buckets.length, 1);
   assert.equal(buckets[0].at, '2024-02-01');
   assert.equal(buckets[0].end, '2024-02-05');
@@ -261,4 +263,14 @@ test('chart scales fit measured weights and use rounded readable calorie ticks',
       assert.ok(scale.ticks.every(Number.isFinite));
     }
   }
+});
+
+test('aggregation clips both edges and goal windows include readable history', async () => {
+  const { aggregatePeriod, goalBounds } = await import('../dist/src/model.js');
+  const items = [measurement('weight', 80, '2024-01-01T08:00'), measurement('weight', 82, '2024-03-31T20:00')];
+  const bounds = goalBounds('2024-01-01', '2024-03-31', '2024-06-01');
+  assert.equal(aggregatePeriod(items, 'weight', 'Ziel', '2024-03-31', bounds).length, 1);
+  const bucket = aggregatePeriod(items, 'weight', 'J', '2024-03-31').at(-1);
+  assert.equal(bucket.end, '2024-04-01');
+  assert.equal(aggregatePeriod(items, 'weight', 'T', '2024-03-31T21:00').length, 0);
 });
