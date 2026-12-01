@@ -186,3 +186,79 @@ test('calorie shares weight days equally and exclude unknown times and zero tota
   assert.equal(result.reduce((sum, bucket) => sum + bucket.share, 0), 1);
   assert.ok(caloriesByHour([]).every((bucket) => bucket.share === null));
 });
+
+test('calendar periods cross leap days, Mondays and years without DST shifts', async () => {
+  const { periodBounds, shiftPeriod } = await import('../dist/src/model.js');
+  assert.deepEqual(periodBounds('W', '2024-03-31'), { start: '2024-03-25', end: '2024-04-01' });
+  assert.deepEqual(periodBounds('M', '2024-02-29'), { start: '2024-02-01', end: '2024-03-01' });
+  assert.deepEqual(periodBounds('6M', '2024-02-29'), { start: '2023-09-01', end: '2024-03-01' });
+  assert.deepEqual(periodBounds('J', '2024-12-31'), { start: '2024-01-01', end: '2025-01-01' });
+  assert.equal(shiftPeriod('M', '2024-03-31', -1), '2024-02-01');
+  assert.equal(shiftPeriod('T', '2024-03-01', -1), '2024-02-29');
+  assert.equal(shiftPeriod('6M', '2024-02-29', -1), '2023-08-01');
+  assert.equal(shiftPeriod('J', '2024-02-29', 1), '2025-02-01');
+});
+
+test('chart buckets preserve individual minutes, unknown-time semantics and daily weighting', async () => {
+  const { aggregatePeriod } = await import('../dist/src/model.js');
+  const items = [measurement('weight', 80, '2024-01-01T08:00'), measurement('weight', 82, '2024-01-01T08:00'), measurement('weight', 90, '2024-01-02T12:00', false), measurement('calories', 0, '2024-01-01T10:00'), measurement('calories', 500, '2024-01-01T12:00'), measurement('calories', 800, '2024-02-01T12:00')];
+  const original = JSON.stringify(items);
+  assert.equal(aggregatePeriod(items, 'weight', 'T', '2024-01-01').length, 2);
+  assert.deepEqual(aggregatePeriod(items, 'weight', 'T', '2024-01-02'), []);
+  const daily = aggregatePeriod(items, 'weight', 'W', '2024-01-01');
+  assert.equal(daily[0].value, 81); assert.equal(daily[0].min, 80); assert.equal(daily[0].max, 82);
+  assert.equal(daily[1].value, 90);
+  assert.equal(aggregatePeriod(items, 'weight', 'J', '2024-01-01')[0].value, 85.5);
+  assert.equal(aggregatePeriod(items, 'calories', 'M', '2024-01-01')[0].value, 500);
+  assert.equal(aggregatePeriod(items, 'calories', 'T', '2024-01-01')[0].value, 0);
+  assert.deepEqual(aggregatePeriod([], 'weight', 'J', '2024-01-01'), []);
+  assert.equal(JSON.stringify(items), original);
+});
+
+test('weekly six-month aggregates clip the first bucket to the period boundary', async () => {
+  const { aggregatePeriod } = await import('../dist/src/model.js');
+  const buckets = aggregatePeriod([measurement('weight', 80, '2024-02-01T08:00'), measurement('weight', 82, '2024-02-04T20:00'), measurement('weight', 90, '2024-01-31T08:00')], 'weight', '6M', '2024-07-12');
+  assert.equal(buckets.length, 1);
+  assert.equal(buckets[0].at, '2024-02-01');
+  assert.equal(buckets[0].end, '2024-02-05');
+  assert.equal(buckets[0].value, 81);
+});
+
+test('time comparison chooses populated extremes including overnight and ignores sparse extremes', async () => {
+  const { timeOfDayComparison } = await import('../dist/src/model.js');
+  const buckets = [
+    { label: '04–08', count: 34, meanDeviation: -.4 },
+    { label: '08–11', count: 3, meanDeviation: 0 },
+    { label: '17–21', count: 0, meanDeviation: null },
+    { label: '21–04', count: 37, meanDeviation: .4 },
+    { label: '11–14', count: 2, meanDeviation: 2 },
+  ];
+  const original = JSON.stringify(buckets);
+  const result = timeOfDayComparison(buckets);
+  assert.equal(result.kind, 'comparison');
+  assert.equal(result.low.label, '04–08');
+  assert.equal(result.high.label, '21–04');
+  assert.equal(result.difference, .8);
+  assert.equal(JSON.stringify(buckets), original);
+  assert.deepEqual(timeOfDayComparison([]), { kind: 'empty', needed: 6 });
+  assert.deepEqual(timeOfDayComparison([buckets[0], buckets[2], buckets[4]]), { kind: 'empty', needed: 1 });
+  assert.deepEqual(timeOfDayComparison([{ label: '04–08', count: 2, meanDeviation: null }, { label: '21–04', count: 1, meanDeviation: null }]), { kind: 'empty', needed: 3 });
+  assert.equal(timeOfDayComparison([buckets[0], { ...buckets[3], meanDeviation: -.4 }]).difference, 0);
+});
+
+test('chart scales fit measured weights and use rounded readable calorie ticks', async () => {
+  const { chartScale } = await import('../dist/src/chart.js');
+  const weight = chartScale([87.2, 87.8, 88.1], 'weight');
+  assert.ok(weight.min < 87.2 && weight.min > 85);
+  assert.ok(weight.max > 88.1 && weight.max < 90);
+  assert.ok(weight.ticks.every((v) => Number.isInteger(v * 10)));
+  const calories = chartScale([2242], 'calories');
+  assert.deepEqual(calories.ticks, [0, 500, 1000, 1500, 2000, 2500]);
+  for (const kind of ['weight', 'calories']) {
+    for (const values of [[], [0], [80, 80]]) {
+      const scale = chartScale(values, kind);
+      assert.ok(scale.max > scale.min);
+      assert.ok(scale.ticks.every(Number.isFinite));
+    }
+  }
+});

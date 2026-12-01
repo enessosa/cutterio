@@ -1,273 +1,124 @@
+import { type ChartBucket, type Period, periodBounds } from './model.js';
 import type { Point } from './types.js';
-
-interface ChartData {
-  entries: Point[];
-  trend: Point[];
-  projected: Point[];
-  /** Simulated daily readings around the projection. */
-  simulated: Point[];
-  /** Half-width of the fluctuation band around the projection in kg. */
-  band: number;
-  goalWeight: number | null;
-  goalDate: string | null;
-  today: string;
+export interface ChartData {
+  kind: 'weight' | 'calories'; period: Period; anchor: string; buckets: ChartBucket[];
+  trend?: Point[]; projected?: Point[]; goal?: number; band?: number;
 }
-
-interface ChartDay {
-  time: number;
-  weight?: number;
-  trend?: number;
-  projected?: number;
-  simulated?: number;
-}
-
-const dayMs = 86_400_000;
-const axisDate = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
-const yearDate = new Intl.DateTimeFormat('de-DE', { month: '2-digit', year: '2-digit', timeZone: 'UTC' });
-const fullDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
-const weightLabel = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const timeOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
-
-export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement): (data: ChartData) => void {
+const stamp = (at: string) => Date.parse(at.length === 10 ? `${at}T00:00:00Z` : `${at}:00Z`);
+const number = (n: number) => new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 }).format(n);
+const date = (at: string) => new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(stamp(at));
+/** Each mount owns its observers and listeners; dispose before replacing its DOM. */
+export function mountChart(canvas: HTMLCanvasElement, details: HTMLElement, data: ChartData, select: (bucket: ChartBucket | null) => void): () => void {
   const ctx = canvas.getContext('2d');
-  if (!ctx) return () => { details.textContent = 'Das Diagramm ist in diesem Browser nicht verfügbar.'; };
-
-  const theme = getComputedStyle(canvas);
-  const colors = {
-    ink: theme.getPropertyValue('--ink'),
-    muted: theme.getPropertyValue('--muted'),
-    grid: theme.getPropertyValue('--line'),
-    raw: theme.getPropertyValue('--measurement'),
-    trend: theme.getPropertyValue('--green'),
-    forecast: theme.getPropertyValue('--projection'),
-    goal: theme.getPropertyValue('--orange'),
-  };
-
-  let data: ChartData = { entries: [], trend: [], projected: [], simulated: [], band: 0, goalWeight: null, goalDate: null, today: '' };
-  let days: ChartDay[] = [];
-  let selection: number | null = null;
-  let timeAtX: (x: number) => number = () => 0;
-
-  function render(): void {
+  if (!ctx) { details.textContent = 'Diagramm nicht verfügbar. Alle Werte stehen unten.'; return () => {}; }
+  let selected = -1;
+  let positions: number[] = [];
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  function draw() {
     if (!ctx) return;
     const { width, height } = canvas.getBoundingClientRect();
-    if (width < 1 || height < 1) return;
-    const scale = window.devicePixelRatio || 1;
-    const pixelWidth = Math.round(width * scale);
-    const pixelHeight = Math.round(height * scale);
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    ctx.font = '12px system-ui, sans-serif';
-    ctx.fillStyle = colors.muted;
-    ctx.textBaseline = 'middle';
-
-    const left = 55;
-    const right = width - 18;
-    const top = 27;
-    const bottom = height - 31;
-    const today = timeOf(data.today);
-    const first = days.at(0)?.time ?? today - 6 * dayMs;
-    const last = days.at(-1)?.time ?? today;
-    const horizontalPadding = Math.max(dayMs, (3 * dayMs - (last - first)) / 2);
-    const minX = Math.min(first, today) - horizontalPadding;
-    const maxX = Math.max(last, today) + horizontalPadding;
-    const x = (time: number) => left + (time - minX) / (maxX - minX) * (right - left);
-    timeAtX = (px) => minX + (px - left) / (right - left) * (maxX - minX);
-
-    let minWeight = data.goalWeight ?? Infinity;
-    let maxWeight = data.goalWeight ?? -Infinity;
-    for (const day of days) {
-      const band = day.projected === undefined ? [] : [day.projected - data.band, day.projected + data.band];
-      for (const weight of [day.weight, day.trend, day.projected, day.simulated, ...band]) {
-        if (weight !== undefined) {
-          minWeight = Math.min(minWeight, weight);
-          maxWeight = Math.max(maxWeight, weight);
+    if (!width || !height) return;
+    const dpr = devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const css = getComputedStyle(canvas);
+    const color = (name: string) => css.getPropertyValue(`--${name}`).trim();
+    const accent = color(data.kind);
+    const { start, end } = periodBounds(data.period, data.anchor);
+    const lo = stamp(start), hi = stamp(end);
+    const visible = (points: Point[] = []) => points.filter((p) => stamp(p.date) >= lo && stamp(p.date) < hi);
+    const showCurves = data.kind === 'weight' && data.period !== 'T';
+    const trend = showCurves ? visible(data.trend) : [], projected = showCurves ? visible(data.projected) : [];
+    const values = data.buckets.flatMap((b) => [b.min, b.max, b.value]);
+    values.push(...trend.map((p) => p.weight), ...projected.flatMap((p) => [p.weight - (data.band ?? 0), p.weight + (data.band ?? 0)]));
+    const scale = chartScale(values, data.kind);
+    const { min, max, ticks } = scale;
+    ctx.font = '12px -apple-system, BlinkMacSystemFont, sans-serif';
+    const left = Math.ceil(Math.max(...ticks.map((v) => ctx.measureText(number(v)).width))) + 12;
+    const right = width - 12, top = 24, bottom = height - 34;
+    const x = (n: number) => left + (n - lo) / (hi - lo) * (right - left);
+    const y = (n: number) => bottom - (n - min) / (max - min) * (bottom - top);
+    const line = (x1: number, y1: number, x2: number, y2: number, stroke: string, dash: number[] = []) => {
+      ctx.strokeStyle = stroke; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+    };
+    ctx.font = '12px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'right';
+    for (const value of ticks) {
+      ctx.lineWidth = .5; line(left, y(value), right, y(value), color('line'));
+      ctx.fillStyle = color('muted'); ctx.fillText(number(value), left - 6, y(value) + 4);
+    }
+    ctx.textAlign = 'center';
+    for (let i = 0; i <= 4; i++) {
+      ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+      const t = lo + (hi - lo) * i / 4;
+      ctx.fillText(data.period === 'T' ? `${i * 6}` : date(new Date(Math.min(t, hi - 86400000)).toISOString().slice(0, 10)), x(t), bottom + 24);
+    }
+    positions = data.buckets.map((b) => x(data.period === 'T' ? stamp(b.at) : (stamp(b.at) + Math.min(stamp(b.end), hi)) / 2));
+    data.buckets.forEach((b, i) => {
+      const col = positions[i];
+      ctx.fillStyle = accent; ctx.strokeStyle = accent;
+      if (data.kind === 'calories') {
+        const barWidth = data.period === 'T' ? 7 : Math.max(3, Math.min(24, (x(Math.min(stamp(b.end), hi)) - x(stamp(b.at))) * .65));
+        ctx.globalAlpha = selected === -1 || selected === i ? .9 : .35;
+        ctx.beginPath(); ctx.roundRect(col - barWidth / 2, y(b.value), barWidth, Math.max(2, bottom - y(b.value)), 3); ctx.fill(); ctx.globalAlpha = 1;
+      } else {
+        ctx.lineWidth = data.period === 'T' ? 1 : 5;
+        line(col, y(b.min), col, y(b.max), accent);
+        ctx.beginPath(); ctx.arc(col, y(b.value), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+    const curve = (points: Point[], stroke: string, dash: number[]) => {
+      ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath();
+      points.forEach((p, i) => { const col = x(stamp(p.date) + 43200000); if (i) ctx.lineTo(col, y(p.weight)); else ctx.moveTo(col, y(p.weight)); }); ctx.stroke(); ctx.setLineDash([]);
+    };
+    if (data.kind === 'weight' && data.period !== 'T') {
+      if (projected.length && data.band) {
+        ctx.fillStyle = color('plan'); ctx.globalAlpha = .08; ctx.beginPath();
+        projected.forEach((p, i) => { if (i) ctx.lineTo(x(stamp(p.date) + 43200000), y(p.weight + data.band!)); else ctx.moveTo(x(stamp(p.date) + 43200000), y(p.weight + data.band!)); });
+        [...projected].reverse().forEach((p) => ctx.lineTo(x(stamp(p.date) + 43200000), y(p.weight - data.band!))); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      curve(trend, accent, []); curve(projected, color('plan'), [5, 4]);
+      if (data.goal !== undefined) {
+        if (data.goal >= min && data.goal <= max) { ctx.lineWidth = 1; line(left, y(data.goal), right, y(data.goal), color('plan'), [2, 4]); }
+        else {
+          ctx.textAlign = 'right'; ctx.fillStyle = color('plan');
+          ctx.fillText(`Ziel ${number(data.goal)} kg ${data.goal < min ? '↓' : '↑'}`, right, data.goal < min ? bottom - 6 : top + 12);
         }
       }
     }
-    const empty = days.length === 0;
-    const padding = Math.max(0.75, (maxWeight - minWeight) * 0.12);
-    const minY = empty ? 0 : minWeight - padding;
-    const maxY = empty ? 1 : maxWeight + padding;
-    const y = (weight: number) => bottom - (weight - minY) / (maxY - minY) * (bottom - top);
-
-    function line(x1: number, y1: number, x2: number, y2: number, color: string, dash: number[] = []): void {
-      if (!ctx) return;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.setLineDash(dash);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    ctx.textAlign = 'right';
-    if (!empty) ctx.fillText('kg', left - 8, 10);
-    for (let tick = 0; tick <= 4; tick += 1) {
-      const row = top + (bottom - top) * tick / 4;
-      line(left, row, right, row, colors.grid);
-      if (!empty) ctx.fillText(`${weightLabel.format(maxY - tick * (maxY - minY) / 4)}`, left - 8, row);
-    }
-
-    if (empty) {
-      const message = 'Hier erscheint dein Gewichtsverlauf.';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = colors.muted;
-      ctx.fillText(message, width / 2, (top + bottom) / 2, width - 25);
-      details.textContent = 'Keine Messungen im gewählten Zeitraum.';
-      return;
-    }
-
-    const tickCount = Math.max(2, Math.floor((right - left) / 85));
-    const step = Math.max(dayMs, Math.ceil((maxX - minX) / dayMs / tickCount) * dayMs);
-    const dateFormat = maxX - minX > 315 * dayMs ? yearDate : axisDate;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = colors.muted;
-    for (let tick = Math.ceil(minX / step) * step; tick <= maxX; tick += step) {
-      const col = x(tick);
-      line(col, top, col, bottom, colors.grid);
-      ctx.fillText(dateFormat.format(tick), col, bottom + 16);
-    }
-
-    if (data.goalWeight !== null) {
-      const row = y(data.goalWeight);
-      line(left, row, right, row, colors.goal, [5, 4]);
-      ctx.fillStyle = colors.goal;
-      ctx.textAlign = 'right';
-      ctx.fillText(`Ziel ${weightLabel.format(data.goalWeight)} kg`, right - 4, row - 9);
-    }
-
-    function marker(date: number, label: string, color: string, labelY: number): void {
-      if (!ctx || date < minX || date > maxX) return;
-      const col = x(date);
-      line(col, top, col, bottom, color, [2, 4]);
-      ctx.textAlign = col > right - 52 ? 'right' : 'left';
-      ctx.fillStyle = color;
-      ctx.fillText(label, col > right - 52 ? col - 4 : col + 4, labelY);
-    }
-    marker(today, 'Heute', colors.muted, 10);
-    if (data.goalDate) marker(timeOf(data.goalDate), 'Ziel erreicht', colors.goal, 24);
-
-    function draw(entries: Point[], stroke: string, size: number, dash: number[] = []): void {
-      if (!ctx || !entries.length) return;
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = size;
-      ctx.lineJoin = 'round';
-      ctx.setLineDash(dash);
-      ctx.beginPath();
-      entries.forEach((entry, index) => {
-        const col = x(timeOf(entry.date));
-        const row = y(entry.weight);
-        if (index === 0) ctx.moveTo(col, row);
-        else ctx.lineTo(col, row);
-      });
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    draw(data.entries, colors.raw, 1);
-    ctx.fillStyle = colors.raw;
-    for (const { date, weight } of data.entries) {
-      ctx.beginPath();
-      ctx.arc(x(timeOf(date)), y(weight), 2.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    draw(data.trend, colors.trend, 2.5);
-    if (data.band > 0 && data.projected.length > 1) {
-      ctx.beginPath();
-      data.projected.forEach((point, i) => {
-        const col = x(timeOf(point.date));
-        if (i === 0) ctx.moveTo(col, y(point.weight + data.band));
-        else ctx.lineTo(col, y(point.weight + data.band));
-      });
-      for (const point of [...data.projected].reverse()) ctx.lineTo(x(timeOf(point.date)), y(point.weight - data.band));
-      ctx.closePath();
-      ctx.globalAlpha = 0.13;
-      ctx.fillStyle = colors.forecast;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.globalAlpha = 0.55;
-    draw(data.simulated, colors.forecast, 1);
-    ctx.fillStyle = colors.forecast;
-    for (const { date, weight } of data.simulated) {
-      ctx.beginPath();
-      ctx.arc(x(timeOf(date)), y(weight), 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    draw(data.projected, colors.forecast, 2.5, [6, 4]);
-
-    const selected = selection === null ? undefined : days[selection];
-    if (!selected) {
-      details.textContent = 'Wähle einen Punkt per Zeiger oder Pfeiltasten.';
-      return;
-    }
-    const col = x(selected.time);
-    line(col, top, col, bottom, colors.ink, [2, 3]);
-    const labels = [fullDate.format(selected.time)];
-    for (const [label, weight, color] of [
-      ['Messung', selected.weight, colors.raw],
-      ['Trend', selected.trend, colors.trend],
-      ['Prognose', selected.projected, colors.forecast],
-      ['Simuliert', selected.simulated, colors.forecast],
-    ] as const) {
-      if (weight === undefined) continue;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(col, y(weight), 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      labels.push(`${label} ${weightLabel.format(weight)} kg`);
-    }
-    details.textContent = labels.join(' · ');
+    if (selected >= 0) {
+      const b = data.buckets[selected]; ctx.lineWidth = 1; line(positions[selected], top, positions[selected], bottom, color('ink'));
+      details.textContent = `${data.period === 'T' ? b.at.slice(11) + ' Uhr' : date(b.at)} · ${number(b.value)} ${data.kind === 'weight' ? 'kg' : 'kcal'}${b.count > 1 ? ` · ${b.count} Messungen` : ''}${data.kind === 'weight' && b.min !== b.max ? ` · Spanne ${number(b.min)}–${number(b.max)} kg` : ''}`;
+    } else details.textContent = data.buckets.length ? 'Werte ansehen: berühren oder Pfeiltasten.' : 'Keine Messungen mit passender Zeit in diesem Zeitraum.';
   }
-
-  function pointerSelect(event: PointerEvent): void {
-    if (days.length === 0) return;
-    const time = timeAtX(event.clientX - canvas.getBoundingClientRect().left);
-    let next = 0;
-    for (let index = 1; index < days.length; index += 1) {
-      if (Math.abs(days[index].time - time) < Math.abs(days[next].time - time)) next = index;
-    }
-    if (next === selection) return;
-    selection = next;
-    render();
-  }
-
-  canvas.addEventListener('pointermove', (event) => {
-    if (event.pointerType === 'mouse') pointerSelect(event);
-  });
-  canvas.addEventListener('pointerdown', pointerSelect);
-  canvas.addEventListener('keydown', (event) => {
-    if (days.length === 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    switch (event.key) {
-      case 'Home': selection = 0; break;
-      case 'End': selection = days.length - 1; break;
-      case 'ArrowLeft': selection = Math.max(0, (selection ?? days.length) - 1); break;
-      case 'ArrowRight': selection = Math.min(days.length - 1, (selection ?? -1) + 1); break;
-    }
-    render();
-  });
-  new ResizeObserver(render).observe(canvas);
-
-  return (next: ChartData) => {
-    data = next;
-    const index = new Map<number, ChartDay>();
-    for (const [key, entries] of [['weight', data.entries], ['trend', data.trend], ['projected', data.projected], ['simulated', data.simulated]] as const) {
-      for (const entry of entries) {
-        const time = timeOf(entry.date);
-        const point = index.get(time) ?? { time };
-        point[key] = entry.weight;
-        index.set(time, point);
-      }
-    }
-    days = [...index.values()].sort((a, b) => a.time - b.time);
-    selection = null;
-    render();
+  const pick = (index: number) => { selected = index; select(data.buckets[index] ?? null); draw(); };
+  const pointer = (event: PointerEvent) => {
+    if (!positions.length) return;
+    const px = event.clientX - canvas.getBoundingClientRect().left;
+    pick(positions.reduce((best, col, i) => Math.abs(col - px) < Math.abs(positions[best] - px) ? i : best, 0));
   };
+  const key = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') { pick(-1); return; }
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || !data.buckets.length) return;
+    event.preventDefault();
+    pick(event.key === 'Home' ? 0 : event.key === 'End' ? data.buckets.length - 1 : Math.max(0, Math.min(data.buckets.length - 1, selected + (event.key === 'ArrowRight' ? 1 : -1))));
+  };
+  const leave = () => pick(-1);
+  canvas.addEventListener('pointerdown', pointer); canvas.addEventListener('pointermove', pointer); canvas.addEventListener('pointerleave', leave); canvas.addEventListener('keydown', key);
+  const observer = new ResizeObserver(draw); observer.observe(canvas); media.addEventListener('change', draw); draw();
+  return () => { observer.disconnect(); media.removeEventListener('change', draw); canvas.removeEventListener('pointerdown', pointer); canvas.removeEventListener('pointermove', pointer); canvas.removeEventListener('pointerleave', leave); canvas.removeEventListener('keydown', key); };
+}
+
+/** Padded data extent with rounded ticks; goals deliberately do not affect it. */
+export function chartScale(values: readonly number[], kind: ChartData['kind']) {
+  const low = values.length ? Math.min(...values) : 0;
+  const high = values.length ? Math.max(...values) : 1;
+  const padding = kind === 'weight' ? Math.max(.2, (high - low) * .1) : Math.max(100, high * .1);
+  const lower = kind === 'calories' ? 0 : low - padding;
+  const upper = high + padding;
+  const target = Math.max(kind === 'weight' ? .5 : 1, (upper - lower) / 5);
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 5, 10].find((factor) => factor * magnitude >= target)! * magnitude;
+  const min = Math.floor(lower / step) * step, max = Math.ceil(upper / step) * step;
+  const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => Number((min + i * step).toFixed(1)));
+  return { min, max, ticks };
 }

@@ -338,3 +338,55 @@ export function caloriesByHour(measurements: readonly Measurement[]) {
   return TIME_BUCKETS.map((bucket, i) => ({ ...bucket, days: shares.length,
     share: shares.length ? mean(shares.map((day) => day[i])) : null }));
 }
+
+export type Period = 'T' | 'W' | 'M' | '6M' | 'J';
+export interface ChartBucket { at: string; end: string; value: number; min: number; max: number; count: number }
+/** Calendar periods, with exclusive end; UTC arithmetic preserves local calendar dates across DST. */
+export function periodBounds(period: Period, anchor: string): { start: string; end: string } {
+  const date = new Date(parseDate(anchor));
+  const month = (delta: number) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + delta, 1)).toISOString().slice(0, 10);
+  if (period === 'T') return { start: anchor, end: addDays(anchor, 1) };
+  if (period === 'W') {
+    const start = addDays(anchor, -((date.getUTCDay() + 6) % 7));
+    return { start, end: addDays(start, 7) };
+  }
+  if (period === 'M') return { start: month(0), end: month(1) };
+  if (period === '6M') return { start: month(-5), end: month(1) };
+  return { start: `${date.getUTCFullYear()}-01-01`, end: `${date.getUTCFullYear() + 1}-01-01` };
+}
+export function shiftPeriod(period: Period, anchor: string, direction: number): string {
+  const { start } = periodBounds(period, anchor);
+  if (period === 'T' || period === 'W') return addDays(start, direction * (period === 'T' ? 1 : 7));
+  const date = new Date(parseDate(anchor));
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + direction * (period === 'M' ? 1 : period === '6M' ? 6 : 12), 1)).toISOString().slice(0, 10);
+}
+/** Larger weight buckets average daily means, so frequent weighing never overweights a day. */
+export function aggregatePeriod(measurements: readonly Measurement[], kind: Measurement['kind'], period: Period, anchor: string): ChartBucket[] {
+  const { start, end } = periodBounds(period, anchor);
+  const items = measurements.filter((m) => m.kind === kind && dayOf(m.at) >= start && dayOf(m.at) < end).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
+  if (period === 'T') return items.filter((m) => m.timeKnown).map((m) => ({ at: m.at, end: m.at, value: m.value, min: m.value, max: m.value, count: 1 }));
+  const groups = new Map<string, Measurement[]>();
+  for (const item of items) {
+    const day = dayOf(item.at);
+    const key = period === 'J' ? day.slice(0, 7) + '-01' : period === '6M' ? periodBounds('W', day).start : day;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups].map(([key, group]) => {
+    const values = group.map((m) => m.value);
+    const daily = dailyEntries(group);
+    return { at: key < start ? start : key, end: period === 'J' ? periodBounds('M', key).end : addDays(key, period === '6M' ? 7 : 1),
+      value: kind === 'weight' ? mean(daily.map((d) => d.weight!)) : values.reduce((a, b) => a + b, 0),
+      min: Math.min(...values), max: Math.max(...values), count: group.length };
+  });
+}
+
+/** Compare the extremes only among sufficiently populated time windows. */
+export function timeOfDayComparison(buckets: readonly { label: string; count: number; meanDeviation: number | null }[]) {
+  const eligible = buckets.filter((b): b is typeof b & { meanDeviation: number } => b.count >= 3 && b.meanDeviation !== null).sort((a, b) => a.meanDeviation - b.meanDeviation);
+  if (eligible.length >= 2) {
+    const low = eligible[0], high = eligible[eligible.length - 1];
+    return { kind: 'comparison' as const, low, high, difference: high.meanDeviation - low.meanDeviation };
+  }
+  const deficits = buckets.map((b) => Math.max(0, 3 - b.count)).sort((a, b) => a - b);
+  return { kind: 'empty' as const, needed: (deficits[0] ?? 3) + (deficits[1] ?? 3) };
+}
