@@ -235,6 +235,38 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, database
       ON CONFLICT(date) DO UPDATE SET weight = excluded.weight, calories = excluded.calories`).run(entry.date, entry.weight, entry.calories);
     return sendJson(res, 200, getState(database));
   }
+  const editMatch = req.method === 'PUT' && url.pathname.match(/^\/api\/entries\/(\d{4}-\d{2}-\d{2})$/);
+  if (editMatch) {
+    if (!validDate(editMatch[1])) return fail(res, 400, 'Datum ist ungültig.');
+    let value: unknown;
+    try { value = await readJson(req); } catch (error) { return fail(res, 400, error instanceof Error ? error.message : 'Ungültige Anfrage.'); }
+    const entry = normalizeEntry(value);
+    if (!entry) return fail(res, 400, 'Eintrag ist ungültig: Datum nicht in der Zukunft, Gewicht 20–500 kg oder Kalorien 0–15.000.');
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const sourceDate = editMatch[1];
+      const source = database.prepare('SELECT date FROM entries WHERE date = ?').get(sourceDate);
+      if (!source) {
+        database.exec('ROLLBACK');
+        return fail(res, 404, 'Der zu bearbeitende Eintrag wurde nicht gefunden.');
+      }
+      if (entry.date !== sourceDate && database.prepare('SELECT date FROM entries WHERE date = ?').get(entry.date)) {
+        database.exec('ROLLBACK');
+        return fail(res, 409, 'Für das gewählte Datum gibt es bereits einen Eintrag.');
+      }
+      if (entry.date === sourceDate) {
+        database.prepare('UPDATE entries SET weight = ?, calories = ? WHERE date = ?').run(entry.weight, entry.calories, sourceDate);
+      } else {
+        database.prepare('INSERT INTO entries (date, weight, calories) VALUES (?, ?, ?)').run(entry.date, entry.weight, entry.calories);
+        database.prepare('DELETE FROM entries WHERE date = ?').run(sourceDate);
+      }
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+    return sendJson(res, 200, getState(database));
+  }
   const deleteMatch = req.method === 'DELETE' && url.pathname.match(/^\/api\/entries\/(\d{4}-\d{2}-\d{2})$/);
   if (deleteMatch) {
     if (!validDate(deleteMatch[1])) return fail(res, 400, 'Datum ist ungültig.');

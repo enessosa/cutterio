@@ -53,6 +53,7 @@ let busy = false;
 let logPage = 0;
 let planDirty = false;
 let entryDateEdited = false;
+let editingEntryDate: string | null = null;
 
 function updateCalendar(): void {
   text('today-label', longDate.format(dateObject(today)));
@@ -83,10 +84,17 @@ function fillEntry(): void {
   const entry = entryFor(entryDate.value);
   entryWeight.value = entry?.weight == null ? '' : String(entry.weight);
   entryCalories.value = entry?.calories == null ? '' : String(entry.calories);
-  text('entry-submit', entry ? 'Tag aktualisieren' : 'Speichern');
+  updateEntryMode(entry);
+}
+
+function updateEntryMode(entry = entryFor(entryDate.value)): void {
+  text('entry-title', editingEntryDate ? 'Eintrag bearbeiten' : 'Tag eintragen');
+  text('entry-submit', editingEntryDate ? 'Änderungen speichern' : entry ? 'Tag aktualisieren' : 'Speichern');
+  element<HTMLButtonElement>('entry-cancel').hidden = editingEntryDate === null;
 }
 
 function resetEntry(): void {
+  editingEntryDate = null;
   entryDateEdited = false;
   entryDate.value = today;
   fillEntry();
@@ -305,6 +313,7 @@ function renderLog(): void {
     row.insertCell().textContent = entry.calories === null ? '—' : `${integer.format(entry.calories)} kcal`;
     const edit = rowButton('Bearbeiten', `Eintrag vom ${date} bearbeiten`, () => {
       if (busy) return;
+      editingEntryDate = entry.date;
       entryDateEdited = true;
       entryDate.value = entry.date;
       fillEntry();
@@ -327,7 +336,7 @@ function renderLog(): void {
 function setBusy(next: boolean): void {
   busy = next;
   for (const input of [entryDate, entryWeight, entryCalories, backupFile]) input.disabled = busy;
-  for (const id of ['entry-submit', 'plan-submit', 'import-submit']) element<HTMLButtonElement>(id).disabled = busy || !ready;
+  for (const id of ['entry-submit', 'entry-cancel', 'plan-submit', 'import-submit']) element<HTMLButtonElement>(id).disabled = busy || !ready;
 }
 
 async function request<T extends object = State>(path: string, method = 'GET', body?: BodyInit): Promise<T> {
@@ -391,8 +400,11 @@ importForm.addEventListener('submit', (event) => {
 entryDate.addEventListener('change', () => {
   entryDateEdited = entryDate.value !== today;
   status('entry-status', '');
-  if (entryDate.value) fillEntry();
+  if (editingEntryDate) updateEntryMode();
+  else if (entryDate.value) fillEntry();
 });
+
+element('entry-cancel').addEventListener('click', resetEntry);
 
 entryForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -406,12 +418,15 @@ entryForm.addEventListener('submit', (event) => {
   if (calories === undefined) return status('entry-status', 'Kalorien müssen eine ganze Zahl zwischen 0 und 15.000 sein.', true);
   const existing = entryFor(date);
   if (weight === null && calories === null) {
+    if (editingEntryDate && date !== editingEntryDate) return status('entry-status', 'Beim Verschieben muss mindestens ein Wert eingetragen sein.', true);
     if (!existing) return status('entry-status', 'Trag Gewicht, Kalorien oder beides ein.', true);
     if (!window.confirm(`Beide Werte sind leer. Eintrag vom ${longDate.format(dateObject(date))} löschen?`)) return;
     void mutate('entry-status', `/api/entries/${date}`, 'DELETE', undefined, 'Eintrag gelöscht.', resetEntry);
     return;
   }
-  void mutate('entry-status', '/api/entries', 'PUT', { date, weight, calories }, existing ? 'Tag aktualisiert.' : 'Gespeichert.', () => {
+  const path = editingEntryDate ? `/api/entries/${editingEntryDate}` : '/api/entries';
+  const success = editingEntryDate ? 'Eintrag aktualisiert.' : existing ? 'Tag aktualisiert.' : 'Gespeichert.';
+  void mutate('entry-status', path, 'PUT', { date, weight, calories }, success, () => {
     resetEntry();
     logPage = 0;
   });
