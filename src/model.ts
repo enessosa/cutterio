@@ -1,4 +1,4 @@
-import type { Entry, Point, Settings } from './types.js';
+import type { Entry, Measurement, Point, Settings } from './types.js';
 
 const DAY_MS = 86_400_000;
 /** Rough energy content of body-weight change. */
@@ -247,4 +247,94 @@ export function simulateReadings(projected: Point[], amplitude: number, correlat
     noise = i === 0 ? 0 : correlation * noise + innovation * gaussian();
     return { date: point.date, weight: point.weight + noise };
   });
+}
+
+/** Local wall-clock minute, deliberately without UTC conversion. */
+export function nowLocalMinute(now = new Date()): string {
+  return `${todayISO(now)}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+export function dayOf(at: string): string { return at.slice(0, 10); }
+
+/** Each day has equal trend weight: arithmetic mean of weights, SUM of meals. */
+export function dailyEntries(measurements: readonly Measurement[]): Entry[] {
+  const days = new Map<string, { weights: number[]; calories: number | null }>();
+  for (const item of measurements) {
+    const date = dayOf(item.at);
+    const day = days.get(date) ?? { weights: [], calories: null };
+    if (item.kind === 'weight') day.weights.push(item.value);
+    else day.calories = (day.calories ?? 0) + item.value;
+    days.set(date, day);
+  }
+  return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({
+    date, weight: day.weights.length ? mean(day.weights) : null, calories: day.calories,
+  }));
+}
+function mean(values: number[]): number { return values.reduce((sum, value) => sum + value, 0) / values.length; }
+export const TIME_BUCKETS = [
+  { label: '04–08', start: 4, end: 8 }, { label: '08–11', start: 8, end: 11 },
+  { label: '11–14', start: 11, end: 14 }, { label: '14–17', start: 14, end: 17 },
+  { label: '17–21', start: 17, end: 21 }, { label: '21–04', start: 21, end: 4 },
+] as const;
+function hourOf(at: string): number { return Number(at.slice(11, 13)) + Number(at.slice(14, 16)) / 60; }
+function bucketOf(at: string): number {
+  const hour = hourOf(at);
+  return TIME_BUCKETS.findIndex(({ start, end }) => start < end ? hour >= start && hour < end : hour >= start || hour < end);
+}
+function deviationStats(values: number[]) {
+  const average = values.length >= 3 ? mean(values) : null;
+  return { count: values.length, meanDeviation: average,
+    sd: average === null ? null : Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1)) };
+}
+/** Trailing seven calendar days of daily means, inclusive; sample SD, minimum three readings.
+ * Unknown times contribute to daily trends but never to time buckets or intraday timing.
+ * Tied extrema use the mean of their hours; days are then weighted equally.
+ */
+export function timeOfDayAnalysis(measurements: readonly Measurement[]) {
+  const trend = new Map(rollingTrend(weights(dailyEntries(measurements))).map((point) => [point.date, point.weight]));
+  const readings = measurements.filter((item) => item.kind === 'weight' && item.timeKnown);
+  const buckets: number[][] = TIME_BUCKETS.map(() => []);
+  const hours: number[][] = Array.from({ length: 24 }, () => []);
+  const days = new Map<string, Measurement[]>();
+  for (const item of readings) {
+    const date = dayOf(item.at);
+    const deviation = item.value - trend.get(date)!;
+    buckets[bucketOf(item.at)].push(deviation);
+    hours[Math.floor(hourOf(item.at))].push(deviation);
+    const day = days.get(date) ?? [];
+    day.push(item);
+    days.set(date, day);
+  }
+  const spreads = [...days.values()].filter((day) => day.length >= 2).map((day) => {
+    const min = Math.min(...day.map((item) => item.value));
+    const max = Math.max(...day.map((item) => item.value));
+    return { spread: max - min, minHour: mean(day.filter((item) => item.value === min).map((item) => hourOf(item.at))),
+      maxHour: mean(day.filter((item) => item.value === max).map((item) => hourOf(item.at))) };
+  });
+  return {
+    buckets: TIME_BUCKETS.map((bucket, i) => ({ ...bucket, ...deviationStats(buckets[i]) })),
+    hours: hours.map((values, hour) => ({ hour, ...deviationStats(values) })),
+    intradaySpread: spreads.length ? { days: spreads.length, meanSpread: mean(spreads.map((day) => day.spread)),
+      minHour: mean(spreads.map((day) => day.minHour)), maxHour: mean(spreads.map((day) => day.maxHour)) } : null,
+  };
+}
+/** Mean daily shares (0..1), equally weighted days. Unknown-time and zero-total days
+ * are excluded entirely: a legacy daily total must not look like a noon meal.
+ */
+export function caloriesByHour(measurements: readonly Measurement[]) {
+  const days = new Map<string, Measurement[]>();
+  for (const item of measurements.filter((item) => item.kind === 'calories')) {
+    const date = dayOf(item.at);
+    const day = days.get(date) ?? [];
+    day.push(item);
+    days.set(date, day);
+  }
+  const shares = [...days.values()].filter((day) => day.every((item) => item.timeKnown)).flatMap((day) => {
+    const total = day.reduce((sum, item) => sum + item.value, 0);
+    if (total === 0) return [];
+    const amounts = TIME_BUCKETS.map(() => 0);
+    for (const item of day) amounts[bucketOf(item.at)] += item.value;
+    return [amounts.map((amount) => amount / total)];
+  });
+  return TIME_BUCKETS.map((bucket, i) => ({ ...bucket, days: shares.length,
+    share: shares.length ? mean(shares.map((day) => day[i])) : null }));
 }

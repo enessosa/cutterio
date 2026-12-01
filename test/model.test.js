@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
+  dailyEntries, dayOf, nowLocalMinute, timeOfDayAnalysis, caloriesByHour, addDays, caloriesForRate, daysBetween, estimateExpenditure, forecast, formulaTdee, KCAL_PER_KG,
   estimateFluctuation, MIN_CALORIES, rollingTrend, simulateReadings, TDEE_PER_KG, weekOverWeek, weights,
 } from '../dist/src/model.js';
 
@@ -127,4 +127,62 @@ test('simulated readings swing around the projection, reproducibly', () => {
   assert.ok(sd > 0.35 && sd < 0.65, String(sd));
   assert.ok(residuals.some((r) => r > 0) && residuals.some((r) => r < 0));
   assert.deepEqual(simulateReadings(projected, 0), projected);
+});
+
+function measurement(kind, value, at, timeKnown = true) {
+  return { id: 1, kind, value, at, timeKnown, tzOffset: null, note: null, createdAt: '2024-01-01T00:00:00Z' };
+}
+
+test('daily aggregation averages weight and sums meals, preserving null and zero', () => {
+  const items = [measurement('calories', 0, '2024-01-03T08:00'), measurement('weight', 82, '2024-01-01T20:00'),
+    measurement('weight', 80, '2024-01-01T08:00'), measurement('calories', 400, '2024-01-01T08:00'),
+    measurement('calories', 600, '2024-01-01T12:00'), measurement('weight', 79, '2024-01-02T08:00', false)];
+  const original = JSON.stringify(items);
+  assert.deepEqual(dailyEntries(items), [
+    { date: '2024-01-01', weight: 81, calories: 1000 },
+    { date: '2024-01-02', weight: 79, calories: null },
+    { date: '2024-01-03', weight: null, calories: 0 },
+  ]);
+  assert.equal(JSON.stringify(items), original);
+  assert.deepEqual(dailyEntries([]), []);
+  assert.equal(dayOf('2024-01-01T23:59'), '2024-01-01');
+  assert.equal(nowLocalMinute(new Date(2024, 0, 2, 3, 4, 59)), '2024-01-02T03:04');
+});
+
+test('time analysis uses daily rolling means, known times, hourly buckets and sample SD', () => {
+  const items = Array.from({ length: 3 }, (_, i) => [
+    measurement('weight', 79, `${addDays('2024-01-01', i)}T08:30`),
+    measurement('weight', 81, `${addDays('2024-01-01', i)}T21:00`),
+  ]).flat();
+  items.push(measurement('weight', 80, '2024-01-02T12:00', false));
+  const result = timeOfDayAnalysis(items.reverse());
+  assert.deepEqual(result.hours[8], { hour: 8, count: 3, meanDeviation: -1, sd: 0 });
+  assert.equal(result.buckets[5].meanDeviation, 1);
+  assert.equal(result.buckets[2].count, 0);
+  assert.equal(result.buckets[2].sd, null);
+  assert.deepEqual(result.intradaySpread, { days: 3, meanSpread: 2, minHour: 8.5, maxHour: 21 });
+  assert.equal(timeOfDayAnalysis(items.slice(0, 1)).intradaySpread, null);
+  assert.equal(timeOfDayAnalysis(items.slice(0, 1)).hours[21].meanDeviation, null);
+  const changing = [measurement('weight', 80, '2024-01-01T08:00'), measurement('weight', 82, '2024-01-07T08:00'), measurement('weight', 84, '2024-01-08T08:00')];
+  const stats = timeOfDayAnalysis(changing).hours[8];
+  assert.equal(stats.meanDeviation, 2 / 3); // residuals 0, 1, 1: Jan 1 falls out on Jan 8
+  assert.ok(Math.abs(stats.sd - Math.sqrt(1 / 3)) < 1e-10);
+});
+
+test('time bucket boundaries cover all hours including the overnight bucket', () => {
+  const items = ['03:59', '04:00', '08:00', '11:00', '14:00', '17:00', '21:00', '00:00'].map((time) => measurement('weight', 80, `2024-01-01T${time}`));
+  assert.deepEqual(timeOfDayAnalysis(items).buckets.map((bucket) => bucket.count), [1, 1, 1, 1, 1, 3]);
+  assert.equal(timeOfDayAnalysis([]).intradaySpread, null);
+});
+
+test('calorie shares weight days equally and exclude unknown times and zero totals', () => {
+  const items = [measurement('calories', 100, '2024-01-01T08:00'), measurement('calories', 300, '2024-01-01T21:00'),
+    measurement('calories', 1000, '2024-01-02T08:00'), measurement('calories', 0, '2024-01-03T08:00'),
+    measurement('calories', 2000, '2024-01-04T12:00', false)];
+  const result = caloriesByHour(items);
+  assert.equal(result[1].share, 0.625);
+  assert.equal(result[5].share, 0.375);
+  assert.equal(result[1].days, 2);
+  assert.equal(result.reduce((sum, bucket) => sum + bucket.share, 0), 1);
+  assert.ok(caloriesByHour([]).every((bucket) => bucket.share === null));
 });

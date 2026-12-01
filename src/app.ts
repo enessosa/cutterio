@@ -1,9 +1,9 @@
 import { mountChart } from './chart.js';
 import {
-  addDays, caloriesForRate, estimateExpenditure, estimateFluctuation, forecast, KCAL_PER_KG, maintenanceAt, MIN_CALORIES,
+  dailyEntries, dayOf, nowLocalMinute, addDays, caloriesForRate, estimateExpenditure, estimateFluctuation, forecast, KCAL_PER_KG, maintenanceAt, MIN_CALORIES,
   rollingTrend, simulateReadings, TDEE_PER_KG, todayISO, weekOverWeek, weights,
 } from './model.js';
-import type { Entry, ImportResult, Settings, State } from './types.js';
+import type { Measurement, ImportResult, Settings, State } from './types.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const match = document.getElementById(id);
@@ -47,56 +47,46 @@ const logBody = element<HTMLTableSectionElement>('log-body');
 const drawChart = mountChart(element<HTMLCanvasElement>('weight-chart'), element('chart-details'));
 
 let today = todayISO();
-let state: State = { settings: null, entries: [] };
+let state: State = { settings: null, measurements: [] };
 let ready = false;
 let busy = false;
 let logPage = 0;
 let planDirty = false;
 let entryDateEdited = false;
-let editingEntryDate: string | null = null;
+let editingMeasurement: Measurement | null = null;
 
 function updateCalendar(): void {
   text('today-label', longDate.format(dateObject(today)));
   element('today-label').setAttribute('datetime', today);
-  entryDate.max = today;
+  entryDate.max = new Date(Date.now() + 14 * 3600000).toISOString().slice(0, 16);
 }
 
-/** Keep the date field and "today" correct when a tab stays open past midnight. */
+/** Refresh an idle form's default minute without changing a draft or an explicit time. */
 function syncToday(): void {
   const next = todayISO();
-  if (next === today) return;
-  const followToday = !entryDateEdited && entryDate.value === today;
+  const dayChanged = next !== today;
   today = next;
   updateCalendar();
-  if (followToday) {
-    entryDate.value = today;
-    fillEntry();
+  if (!editingMeasurement && !entryDateEdited && entryWeight.value === '' && entryCalories.value === '') {
+    entryDate.value = nowLocalMinute();
   }
-  if (ready) renderDashboard();
+  if (dayChanged && ready) renderDashboard();
 }
 
-function entryFor(date: string): Entry | undefined {
-  return state.entries.find((entry) => entry.date === date);
-}
-
-/** Show the stored values of the selected day so weight and calories can be added at different times. */
 function fillEntry(): void {
-  const entry = entryFor(entryDate.value);
-  entryWeight.value = entry?.weight == null ? '' : String(entry.weight);
-  entryCalories.value = entry?.calories == null ? '' : String(entry.calories);
-  updateEntryMode(entry);
+  entryWeight.value = editingMeasurement?.kind === 'weight' ? String(editingMeasurement.value) : '';
+  entryCalories.value = editingMeasurement?.kind === 'calories' ? String(editingMeasurement.value) : '';
+  updateEntryMode();
 }
-
-function updateEntryMode(entry = entryFor(entryDate.value)): void {
-  text('entry-title', editingEntryDate ? 'Eintrag bearbeiten' : 'Tag eintragen');
-  text('entry-submit', editingEntryDate ? 'Änderungen speichern' : entry ? 'Tag aktualisieren' : 'Speichern');
-  element<HTMLButtonElement>('entry-cancel').hidden = editingEntryDate === null;
+function updateEntryMode(): void {
+  text('entry-title', editingMeasurement ? 'Messung bearbeiten' : 'Messung eintragen');
+  text('entry-submit', editingMeasurement ? 'Änderungen speichern' : 'Speichern');
+  element<HTMLButtonElement>('entry-cancel').hidden = editingMeasurement === null;
 }
-
 function resetEntry(): void {
-  editingEntryDate = null;
+  editingMeasurement = null;
   entryDateEdited = false;
-  entryDate.value = today;
+  entryDate.value = nowLocalMinute();
   fillEntry();
 }
 
@@ -130,10 +120,10 @@ function syncSavedPlan(): void {
 
 function renderDashboard(): void {
   const plan = readPlan() ?? state.settings;
-  const points = weights(state.entries);
+  const points = weights(dailyEntries(state.measurements));
   const trend = rollingTrend(points);
   const current = trend.at(-1);
-  const energy = estimateExpenditure(state.entries, plan, today);
+  const energy = estimateExpenditure(dailyEntries(state.measurements), plan, today);
   const tdee = energy.tdee;
 
   // Trend
@@ -293,7 +283,7 @@ function rowButton(label: string, description: string, action: () => void): HTML
 }
 
 function renderLog(): void {
-  const count = state.entries.length;
+  const count = state.measurements.length;
   const pages = Math.max(1, Math.ceil(count / pageSize));
   logPage = Math.max(0, Math.min(logPage, pages - 1));
   element('log-empty').hidden = count > 0;
@@ -302,30 +292,30 @@ function renderLog(): void {
   element<HTMLButtonElement>('log-newer').disabled = logPage === 0;
   element<HTMLButtonElement>('log-older').disabled = logPage >= pages - 1;
   text('log-position', `${logPage + 1} / ${pages}`);
-  text('entry-count', count ? `${count} ${count === 1 ? 'Tag' : 'Tage'}` : '');
+  text('entry-count', count ? `${count} ${count === 1 ? 'Messung' : 'Messungen'}` : '');
   logBody.replaceChildren();
   const offset = logPage * pageSize;
-  for (const entry of [...state.entries].reverse().slice(offset, offset + pageSize)) {
+  for (const entry of [...state.measurements].reverse().slice(offset, offset + pageSize)) {
     const row = logBody.insertRow();
-    const date = longDate.format(dateObject(entry.date));
+    const date = `${longDate.format(dateObject(dayOf(entry.at)))} · ${entry.timeKnown ? entry.at.slice(11) : 'Uhrzeit unbekannt'}`;
     row.insertCell().textContent = date;
-    row.insertCell().textContent = entry.weight === null ? '—' : kg(entry.weight);
-    row.insertCell().textContent = entry.calories === null ? '—' : `${integer.format(entry.calories)} kcal`;
+    row.insertCell().textContent = entry.kind === 'weight' ? kg(entry.value) : '—';
+    row.insertCell().textContent = entry.kind === 'calories' ? `${integer.format(entry.value)} kcal` : '—';
     const edit = rowButton('Bearbeiten', `Eintrag vom ${date} bearbeiten`, () => {
       if (busy) return;
-      editingEntryDate = entry.date;
+      editingMeasurement = entry;
       entryDateEdited = true;
-      entryDate.value = entry.date;
+      entryDate.value = entry.at;
       fillEntry();
       status('entry-status', '');
       location.hash = 'verlauf';
       entryForm.scrollIntoView({ block: 'center' });
-      (entry.weight === null ? entryWeight : entryCalories).focus({ preventScroll: true });
+      (entry.kind === 'weight' ? entryWeight : entryCalories).focus({ preventScroll: true });
     });
     const remove = rowButton('Löschen', `Eintrag vom ${date} löschen`, () => {
       if (busy || !window.confirm(`Eintrag vom ${date} löschen?`)) return;
-      void mutate('log-status', `/api/entries/${entry.date}`, 'DELETE', undefined, 'Eintrag gelöscht.', () => {
-        if (entryDate.value === entry.date) fillEntry();
+      void mutate('log-status', `/api/measurements/${entry.id}`, 'DELETE', undefined, 'Eintrag gelöscht.', () => {
+        if (editingMeasurement?.id === entry.id) resetEntry();
       });
     });
     remove.classList.add('delete');
@@ -373,7 +363,7 @@ async function writeState(statusId: string, write: () => Promise<string>): Promi
   }
 }
 
-function mutate(statusId: string, path: string, method: 'PUT' | 'DELETE', body: Entry | Settings | undefined, success: string, onSaved: () => void): Promise<void> {
+function mutate(statusId: string, path: string, method: 'POST' | 'PUT' | 'DELETE', body: unknown, success: string, onSaved: () => void): Promise<void> {
   return writeState(statusId, async () => {
     state = await request(path, method, body ? JSON.stringify(body) : undefined);
     onSaved();
@@ -391,17 +381,15 @@ importForm.addEventListener('submit', (event) => {
     logPage = 0;
     importForm.reset();
     fillEntry();
-    const count = result.addedEntries;
-    const message = count === 1 ? '1 Tag ergänzt.' : `${count} Tage ergänzt.`;
+    const count = result.addedMeasurements;
+    const message = count === 1 ? '1 Messung ergänzt.' : `${count} Messungen ergänzt.`;
     return result.addedPlan ? `${message} Plan übernommen.` : message;
   });
 });
 
 entryDate.addEventListener('change', () => {
-  entryDateEdited = entryDate.value !== today;
+  entryDateEdited = true;
   status('entry-status', '');
-  if (editingEntryDate) updateEntryMode();
-  else if (entryDate.value) fillEntry();
 });
 
 element('entry-cancel').addEventListener('click', resetEntry);
@@ -411,25 +399,24 @@ entryForm.addEventListener('submit', (event) => {
   if (!ready || busy) return;
   syncToday();
   const date = entryDate.value;
-  if (!date || !entryDate.checkValidity()) return status('entry-status', 'Bitte ein Datum bis heute wählen.', true);
+  if (!date || !entryDate.checkValidity()) return status('entry-status', 'Bitte Datum und Uhrzeit prüfen.', true);
   const weight = readNumber(entryWeight);
   const calories = readNumber(entryCalories);
   if (weight === undefined) return status('entry-status', 'Gewicht muss zwischen 20 und 500 kg liegen.', true);
   if (calories === undefined) return status('entry-status', 'Kalorien müssen eine ganze Zahl zwischen 0 und 15.000 sein.', true);
-  const existing = entryFor(date);
-  if (weight === null && calories === null) {
-    if (editingEntryDate && date !== editingEntryDate) return status('entry-status', 'Beim Verschieben muss mindestens ein Wert eingetragen sein.', true);
-    if (!existing) return status('entry-status', 'Trag Gewicht, Kalorien oder beides ein.', true);
-    if (!window.confirm(`Beide Werte sind leer. Eintrag vom ${longDate.format(dateObject(date))} löschen?`)) return;
-    void mutate('entry-status', `/api/entries/${date}`, 'DELETE', undefined, 'Eintrag gelöscht.', resetEntry);
-    return;
-  }
-  const path = editingEntryDate ? `/api/entries/${editingEntryDate}` : '/api/entries';
-  const success = editingEntryDate ? 'Eintrag aktualisiert.' : existing ? 'Tag aktualisiert.' : 'Gespeichert.';
-  void mutate('entry-status', path, 'PUT', { date, weight, calories }, success, () => {
-    resetEntry();
-    logPage = 0;
-  });
+  if (weight === null && calories === null) return status('entry-status', 'Trag Gewicht, Kalorien oder beides ein.', true);
+  if (editingMeasurement && weight !== null && calories !== null) return status('entry-status', 'Beim Bearbeiten bitte genau einen Wert eintragen.', true);
+  const tzOffset = editingMeasurement?.at === date ? editingMeasurement.tzOffset : -new Date(date).getTimezoneOffset();
+  const measurements = [
+    ...(weight === null ? [] : [{ kind: 'weight', value: weight, at: date, tzOffset }]),
+    ...(calories === null ? [] : [{ kind: 'calories', value: calories, at: date, tzOffset }]),
+  ];
+  const path = editingMeasurement ? `/api/measurements/${editingMeasurement.id}` : '/api/measurements';
+  void mutate('entry-status', path, editingMeasurement ? 'PUT' : 'POST',
+    editingMeasurement ? measurements[0] : { measurements }, 'Gespeichert.', () => {
+      resetEntry();
+      logPage = 0;
+    });
 });
 
 planForm.addEventListener('submit', (event) => {
@@ -500,6 +487,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 window.addEventListener('pageshow', () => { void refreshVisible(); });
 window.setInterval(syncToday, 30_000);
 updateCalendar();
-entryDate.value = today;
+entryDate.value = nowLocalMinute();
 setBusy(false);
 void load();

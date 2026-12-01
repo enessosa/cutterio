@@ -1,182 +1,193 @@
-import { after, before, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { get } from 'node:http';
-
-const directory = mkdtempSync(join(tmpdir(), 'cutterio-server-'));
-const databasePath = join(directory, 'state.sqlite');
-const { createServer } = await import('../dist/src/server.js');
-let server = createServer(databasePath);
-let baseUrl;
-
-async function listen() {
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  baseUrl = `http://127.0.0.1:${address.port}`;
-}
-const close = () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-before(listen);
-after(async () => {
-  await close();
-  rmSync(directory, { recursive: true, force: true });
-});
-
-const origin = () => ({ Origin: baseUrl });
-async function json(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, options);
-  return { response, body: await response.json() };
-}
-
-test('returns empty state and serves the app entry point', async () => {
-  const { response, body } = await json('/api/state');
-  assert.equal(response.status, 200);
-  assert.deepEqual(body, { settings: null, entries: [] });
-  const page = await fetch(`${baseUrl}/`);
-  assert.equal(page.status, 200);
-  assert.match(page.headers.get('content-type'), /text\/html/);
-});
+import { DatabaseSync } from 'node:sqlite';
+import { createServer } from '../dist/src/server.js';
 
 const settings = { goalWeight: 70, targetCalories: 1800, age: 30, height: 175.5, sex: 'male', activity: 1.5, fluctuation: 0.4 };
-const legacySettings = { goalWeight: 70, goalDate: '2027-06-01', age: 30, height: 175.5, sex: 'male', activity: 1.5, maintenance: null, strategy: 'refeed', baseCalories: 1800, refeedCalories: 2200, refeedDays: [5], customCalories: [1800, 1800, 1800, 1800, 1800, 2200, 1800], horizonWeeks: 16 };
+const legacySettings = { goalWeight: 70, goalDate: '2027-06-01', age: 30, height: 175.5, sex: 'male', activity: 1.5, baseCalories: 1800 };
+const weight = { kind: 'weight', value: 80, at: '2024-06-01T08:30', tzOffset: 120, note: 'morgens' };
+const meal = { kind: 'calories', value: 500, at: '2024-06-01T12:15' };
+async function withServer(action, path = ':memory:') {
+  const server = createServer(path);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = async (path, method = 'GET', body, headers = {}) => {
+    const response = await fetch(base + path, { method, headers: { Origin: base, 'Content-Type': 'application/json', ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  try { await action(request, base); }
+  finally { await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+}
 
-test('validates, saves, and exports settings and entries', async () => {
-  let result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
-  assert.equal(result.response.status, 200);
-  assert.deepEqual(result.body.settings, settings);
-  result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2026-03-10', weight: 82.4 }) });
-  assert.equal(result.response.status, 200);
-  assert.deepEqual(result.body.entries, [{ date: '2026-03-10', weight: 82.4, calories: null }]);
-  result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2026-03-10', weight: 81.9, calories: 2100 }) });
-  assert.deepEqual(result.body.entries, [{ date: '2026-03-10', weight: 81.9, calories: 2100 }]);
-  result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2026-03-09', weight: null, calories: 1900 }) });
-  assert.deepEqual(result.body.entries[0], { date: '2026-03-09', weight: null, calories: 1900 });
-  const exported = await fetch(`${baseUrl}/api/export`);
-  assert.match(exported.headers.get('content-disposition'), /attachment/);
-  assert.deepEqual(await exported.json(), result.body);
-  await close();
-  server = createServer(databasePath);
-  await listen();
-  assert.deepEqual((await json('/api/state')).body, result.body);
+test('empty state, static app, settings validation and security checks', async () => {
+  await withServer(async (request, base) => {
+    assert.deepEqual((await request('/api/state')).body, { settings: null, measurements: [] });
+    assert.equal((await fetch(base)).status, 200);
+    assert.equal((await request('/api/settings', 'PUT', settings)).status, 200);
+    for (const invalid of [legacySettings, { ...settings, fluctuation: 5 }]) {
+      assert.equal((await request('/api/settings', 'PUT', invalid)).status, 400);
+    }
+    for (const [path, method, body] of [['/api/measurements', 'POST', weight], ['/api/measurements/1', 'PUT', weight], ['/api/measurements/1', 'DELETE'], ['/api/import', 'POST', {}]]) {
+      assert.equal((await request(path, method, body, { Origin: 'http://attacker.example' })).status, 403);
+    }
+    assert.equal((await request('/api/measurements', 'POST', weight, { 'Content-Type': 'text/plain' })).status, 415);
+    const invalidJson = await fetch(base + '/api/measurements', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, body: '{' });
+    assert.equal(invalidJson.status, 400);
+    assert.equal((await request('/api/entries', 'PUT', { date: '2024-01-01', weight: 80 })).status, 404);
+    const hostCode = await new Promise((resolve, reject) => {
+      get(base + '/api/state', { headers: { Host: 'unconfigured.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+    });
+    assert.equal(hostCode, 403);
+  });
 });
 
-test('moves edited entries to another date and rejects occupied destinations', async () => {
-  const editing = createServer(':memory:');
-  await new Promise((resolve) => editing.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${editing.address().port}`;
-  const save = (path, body) => fetch(`${base}${path}`, {
-    method: 'PUT', headers: { Origin: base, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
+test('same-minute duplicates persist, batches are atomic, edits and deletes use ids', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cutterio-'));
+  const path = join(directory, 'state.sqlite');
+  let saved;
   try {
-    await save('/api/entries', { date: '2026-03-10', weight: 82.4, calories: 2100 });
-    await save('/api/entries', { date: '2026-03-12', weight: 81, calories: 2000 });
-
-    let response = await save('/api/entries/2026-03-10', { date: '2026-03-11', weight: 80.5, calories: 1900 });
-    assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).entries, [
-      { date: '2026-03-11', weight: 80.5, calories: 1900 },
-      { date: '2026-03-12', weight: 81, calories: 2000 },
-    ]);
-
-    response = await save('/api/entries/2026-03-11', { date: '2026-03-12', weight: 79, calories: 1800 });
-    assert.equal(response.status, 409);
-    assert.deepEqual((await response.json()).error, 'Für das gewählte Datum gibt es bereits einen Eintrag.');
-    assert.deepEqual((await (await fetch(`${base}/api/state`)).json()).entries[0], { date: '2026-03-11', weight: 80.5, calories: 1900 });
-
-    response = await save('/api/entries/2026-03-11', { date: '2026-03-11', weight: 80, calories: 1850 });
-    assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).entries[0], { date: '2026-03-11', weight: 80, calories: 1850 });
-  } finally {
-    await new Promise((resolve, reject) => editing.close((error) => error ? reject(error) : resolve()));
-  }
+    await withServer(async (request) => {
+      const first = await request('/api/measurements', 'POST', weight);
+      assert.equal(first.status, 201);
+      const second = await request('/api/measurements', 'POST', weight);
+      assert.equal(second.body.measurements.length, 2);
+      assert.notEqual(second.body.measurements[0].id, second.body.measurements[1].id);
+      assert.equal(second.body.measurements[0].timeKnown, true);
+      assert.equal(second.body.measurements[0].tzOffset, 120);
+      assert.ok(Number.isFinite(Date.parse(second.body.measurements[0].createdAt)));
+      const batch = await request('/api/measurements', 'POST', { measurements: [weight, meal] });
+      assert.equal(batch.status, 201);
+      assert.equal(batch.body.measurements.length, 4);
+      const invalid = await request('/api/measurements', 'POST', { measurements: [weight, { ...meal, value: -1 }] });
+      assert.equal(invalid.status, 400);
+      assert.deepEqual((await request('/api/state')).body, batch.body);
+      const id = first.body.measurements[0].id;
+      const edited = await request(`/api/measurements/${id}`, 'PUT', { kind: 'calories', value: 250, at: '2024-05-01T23:59', note: 'neu' });
+      assert.equal(edited.status, 200);
+      assert.deepEqual(edited.body.measurements[0], { ...first.body.measurements[0], kind: 'calories', value: 250, at: '2024-05-01T23:59', note: 'neu' });
+      assert.equal((await request(`/api/measurements/${id}`, 'PUT', { ...weight, value: 1 })).status, 400);
+      assert.equal((await request(`/api/measurements/${id}`, 'DELETE')).status, 200);
+      assert.equal((await request(`/api/measurements/${id}`, 'DELETE')).status, 404);
+      assert.equal((await request(`/api/measurements/${id}`, 'PUT', weight)).status, 404);
+      saved = (await request('/api/state')).body;
+    }, path);
+    await withServer(async (request) => assert.deepEqual((await request('/api/state')).body, saved), path);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('rejects invalid values and cross-origin writes, then deletes an entry', async () => {
-  let result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2026-02-30', weight: 90 }) });
-  assert.equal(result.response.status, 400);
-  assert.equal(typeof result.body.error, 'string');
-  result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '9999-12-31', weight: 90 }) });
-  assert.equal(result.response.status, 400);
-  for (const body of [{ date: '2026-03-11', weight: null, calories: null }, { date: '2026-03-11', calories: 12.5 }, { date: '2026-03-11', weight: 90, calories: -1 }]) {
-    result = await json('/api/entries', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    assert.equal(result.response.status, 400);
-  }
-  result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify(legacySettings) });
-  assert.equal(result.response.status, 400);
-  result = await json('/api/settings', { method: 'PUT', headers: { ...origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, fluctuation: 5 }) });
-  assert.equal(result.response.status, 400);
-  result = await json('/api/settings', { method: 'PUT', headers: { Origin: 'http://attacker.example', 'Content-Type': 'application/json' }, body: '{}' });
-  assert.equal(result.response.status, 403);
-  result = await json('/api/entries/2026-03-10', { method: 'DELETE', headers: origin() });
-  assert.equal(result.response.status, 200);
-  result = await json('/api/entries/2026-03-09', { method: 'DELETE', headers: origin() });
-  assert.deepEqual(result.body.entries, []);
-});
-
-test('rejects unconfigured Host headers', async () => {
-  const code = await new Promise((resolve, reject) => {
-    get(`${baseUrl}/api/state`, { headers: { Host: 'unconfigured.example' } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    }).on('error', reject);
+test('measurement validation covers dates, ranges, offsets, notes and future tolerance', async () => {
+  await withServer(async (request) => {
+    const invalid = [null, {}, { ...weight, kind: 'other' }, ...[19.9, 500.1, null, '80'].map((value) => ({ ...weight, value })),
+      ...[-1, 15001, 1.5].map((value) => ({ ...meal, value })),
+      ...['2024-02-30T12:00', '2024-01-01T24:00', '2024-01-01T12:60', '2024-01-01', '2024-01-01T12:00Z', '9999-12-31T12:00'].map((at) => ({ ...weight, at })),
+      ...[-841, 841, 1.5, '60'].map((tzOffset) => ({ ...weight, tzOffset })),
+      { ...weight, note: 'x'.repeat(201) }, { ...weight, note: 12 }, { measurements: [] }, { measurements: 'invalid' }];
+    for (const body of invalid) {
+      const result = await request('/api/measurements', 'POST', body);
+      assert.equal(result.status, 400, JSON.stringify(body));
+      assert.equal(typeof result.body.error, 'string');
+    }
+    assert.equal((await request('/api/state')).body.measurements.length, 0);
+    for (const body of [{ ...weight, value: 20, tzOffset: -840 }, { ...weight, value: 500, tzOffset: 840, note: 'x'.repeat(200) }, { ...meal, value: 0 }, { ...meal, value: 15000 },
+      { ...weight, at: new Date(Date.now() + 13 * 3600000).toISOString().slice(0, 16), tzOffset: null }]) {
+      assert.equal((await request('/api/measurements', 'POST', body)).status, 201);
+    }
+    assert.equal((await request('/api/measurements', 'POST', { ...weight, at: new Date(Date.now() + 15 * 3600000).toISOString().slice(0, 16) })).status, 400);
   });
-  assert.equal(code, 403);
 });
 
-
-test('restores valid backups atomically and preserves existing dates and plans', async () => {
-  const restore = createServer(':memory:');
-  await new Promise((resolve) => restore.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${restore.address().port}`;
-  const upload = (state, from = origin) => fetch(`${origin}/api/import`, {
-    method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify(state),
-  });
-  const first = { date: '2024-06-01', weight: 80, calories: null };
-  const second = { date: '2024-06-02', weight: 79.5, calories: 2000 };
-  try {
-    assert.equal((await upload({ settings, entries: [first] }, 'http://example.test')).status, 403);
-    const invalid = await upload({ settings, entries: [first, { ...second, weight: -1 }] });
+test('legacy and v3 imports dedupe by kind/value/at and preserve plans and metadata', async () => {
+  await withServer(async (request) => {
+    const backup = { settings: legacySettings, entries: [{ date: '2024-06-01', weight: 80, calories: 2000 }, { date: '2024-06-02', weight: 79 }] };
+    assert.equal((await request('/api/import', 'POST', { ...backup, entries: [...backup.entries, { date: 'invalid', weight: 80 }] })).status, 400);
+    assert.deepEqual((await request('/api/state')).body, { settings: null, measurements: [] });
+    const imported = (await request('/api/import', 'POST', backup)).body;
+    assert.equal(imported.addedMeasurements, 3);
+    assert.equal(imported.addedPlan, true);
+    assert.deepEqual(imported.state.settings, { ...settings, fluctuation: null });
+    assert.ok(imported.state.measurements.every((m) => !m.timeKnown && m.at.endsWith('T12:00') && m.tzOffset === null));
+    assert.equal((await request('/api/import', 'POST', backup)).body.addedMeasurements, 0);
+    const exported = (await request('/api/export')).body;
+    assert.equal(exported.version, 3);
+    assert.deepEqual(exported.measurements, imported.state.measurements);
+    const newItem = { ...exported.measurements[0], id: 1, value: 81, timeKnown: true, tzOffset: 60, note: 'übernommen' };
+    const restored = await request('/api/import', 'POST', { ...exported, settings, measurements: [...exported.measurements, newItem, newItem] });
+    assert.equal(restored.body.addedMeasurements, 1);
+    assert.equal(restored.body.addedPlan, false);
+    const added = restored.body.state.measurements.find((m) => m.value === 81);
+    assert.deepEqual(added, { ...newItem, id: added.id });
+    assert.notEqual(added.id, newItem.id);
+    const invalid = await request('/api/import', 'POST', { ...exported, measurements: [newItem, { ...newItem, value: -1 }] });
     assert.equal(invalid.status, 400);
-    assert.deepEqual(await (await fetch(`${origin}/api/state`)).json(), { entries: [], settings: null });
-
-    const firstImport = await upload({ settings, entries: [first] });
-    assert.equal(firstImport.status, 200);
-    assert.deepEqual(await firstImport.json(), { state: { settings, entries: [first] }, addedEntries: 1, addedPlan: true });
-
-    const conflicting = { settings: { ...settings, goalWeight: 60 }, entries: [{ ...first, weight: 77 }, second] };
-    const merged = await upload(conflicting);
-    assert.equal(merged.status, 200);
-    assert.deepEqual(await merged.json(), { state: { settings, entries: [first, second] }, addedEntries: 1, addedPlan: false });
-    assert.equal((await (await upload(conflicting)).json()).addedEntries, 0);
-
-    // Missing values are filled in, existing ones kept; version 0.1 backups are accepted.
-    const legacy = await upload({ settings: legacySettings, entries: [{ date: '2024-06-01', weight: 70 }, { date: '2024-06-03', weight: 79 }] });
-    assert.deepEqual((await legacy.json()).state.entries.map((entry) => entry.weight), [80, 79.5, 79]);
-    const fill = await (await upload({ settings: null, entries: [{ date: '2024-06-01', weight: 1000 / 12.5, calories: 2200 }] })).json();
-    assert.equal(fill.addedEntries, 1);
-    assert.deepEqual(fill.state.entries[0], { date: '2024-06-01', weight: 80, calories: 2200 });
-  } finally {
-    await new Promise((resolve, reject) => restore.close((error) => error ? reject(error) : resolve()));
-  }
+    assert.deepEqual((await request('/api/state')).body, restored.body.state);
+    assert.equal((await request('/api/import', 'POST', { version: 4, entries: [] })).status, 400);
+  });
 });
 
-test('migrates a version 0.1 database', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
-  const path = join(directory, 'legacy.sqlite');
-  const legacy = new DatabaseSync(path);
-  legacy.exec(`CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
-    CREATE TABLE entries (date TEXT PRIMARY KEY, weight REAL NOT NULL);
-    INSERT INTO entries VALUES ('2025-01-01', 90.5);
-    PRAGMA user_version = 1;`);
-  legacy.prepare('INSERT INTO settings VALUES (1, ?)').run(JSON.stringify(legacySettings));
-  legacy.close();
-  const migrated = createServer(path);
-  await new Promise((resolve) => migrated.listen(0, '127.0.0.1', resolve));
+test('CSV exports all columns and quotes commas, newlines and double quotes', async () => {
+  await withServer(async (request, base) => {
+    const note = 'Frühstück, "groß"\nNotiz';
+    const result = await request('/api/measurements', 'POST', { ...weight, note });
+    const id = result.body.measurements[0].id;
+    const response = await fetch(base + '/api/export.csv');
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /text\/csv/);
+    assert.match(response.headers.get('content-disposition'), /attachment/);
+    assert.equal(await response.text(), `id,kind,value,at,tz_offset,time_known,note\r\n"${id}","weight","80","2024-06-01T08:30","120","1","Frühstück, ""groß""\nNotiz"\r\n`);
+  });
+});
+
+for (const version of [0, 1, 2]) {
+  test(`migrates schema v${version} atomically to v3 and reopening is idempotent`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cutterio-migration-'));
+    const path = join(directory, 'state.sqlite');
+    try {
+      const db = new DatabaseSync(path);
+      db.exec(`CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
+        CREATE TABLE entries (date TEXT PRIMARY KEY, weight REAL ${version < 2 ? 'NOT NULL' : ', calories INTEGER'});
+        PRAGMA user_version = ${version};`);
+      if (version < 2) db.exec("INSERT INTO entries VALUES ('2024-01-01', 90.5)");
+      else db.exec("INSERT INTO entries VALUES ('2024-01-01', 90.5, 2000), ('2024-01-02', NULL, 0), ('2024-01-03', 90, NULL)");
+      db.prepare('INSERT INTO settings VALUES (1, ?)').run(JSON.stringify(version < 2 ? legacySettings : settings));
+      db.close();
+      let state;
+      await withServer(async (request) => {
+        state = (await request('/api/state')).body;
+        assert.equal(state.measurements.length, version < 2 ? 1 : 4);
+        assert.ok(state.measurements.every((m) => !m.timeKnown && m.at.endsWith('T12:00') && m.note === null && m.tzOffset === null));
+        assert.deepEqual(state.measurements.map((m) => [m.kind, m.value]), version < 2 ? [['weight', 90.5]] : [['weight', 90.5], ['calories', 2000], ['calories', 0], ['weight', 90]]);
+        assert.deepEqual(state.settings, version < 2 ? { ...settings, fluctuation: null } : settings);
+      }, path);
+      await withServer(async (request) => assert.deepEqual((await request('/api/state')).body, state), path);
+      const migrated = new DatabaseSync(path);
+      assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 3);
+      assert.equal(migrated.prepare("SELECT name FROM sqlite_master WHERE name = 'entries'").get(), undefined);
+      migrated.close();
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+}
+
+test('failed migration rolls back schema, data and version', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cutterio-rollback-'));
+  const path = join(directory, 'state.sqlite');
   try {
-    const state = await (await fetch(`http://127.0.0.1:${migrated.address().port}/api/state`)).json();
-    assert.deepEqual(state, { settings: { ...settings, fluctuation: null }, entries: [{ date: '2025-01-01', weight: 90.5, calories: null }] });
-  } finally {
-    await new Promise((resolve) => migrated.close(resolve));
-  }
+    const db = new DatabaseSync(path);
+    db.exec(`CREATE TABLE settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE entries (date TEXT PRIMARY KEY, weight REAL, calories INTEGER);
+      INSERT INTO entries VALUES ('2024-01-01', 80, 2000);
+      CREATE TABLE measurements_kind_at (id INTEGER);
+      PRAGMA user_version = 2;`);
+    db.close();
+    assert.throws(() => createServer(path));
+    const after = new DatabaseSync(path);
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(after.prepare('SELECT weight FROM entries').get().weight, 80);
+    assert.equal(after.prepare("SELECT name FROM sqlite_master WHERE name = 'measurements'").get(), undefined);
+    after.close();
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

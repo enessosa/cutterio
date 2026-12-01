@@ -32,12 +32,12 @@
     <div class="page" data-page="verlauf">
       <h1 class="sr-only">Verlauf</h1>
       <section class="panel entry-panel" aria-labelledby="entry-title">
-        <h2 id="entry-title">Tag eintragen</h2>
+        <h2 id="entry-title">Messung eintragen</h2>
         <form id="entry-form" novalidate>
-          <label>Datum<input name="date" type="date" min="1900-01-01" required></label>
+          <label>Datum und Uhrzeit<input name="date" type="datetime-local" min="1900-01-01T00:00" step="60" required></label>
           <div class="entry-fields">
             <label>Gewicht in kg<input name="weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="z. B. 82,5"></label>
-            <label>Kalorien<input name="calories" type="number" min="0" max="15000" step="1" inputmode="numeric" placeholder="kcal"></label>
+            <label>Kalorien der Mahlzeit<input name="calories" type="number" min="0" max="15000" step="1" inputmode="numeric" placeholder="kcal"></label>
           </div>
           <button type="submit" class="primary" id="entry-submit" disabled>Speichern</button>
           <button type="button" class="secondary" id="entry-cancel" hidden>Abbrechen</button>
@@ -166,6 +166,7 @@
       <div class="panel-top">
         <h2 id="log-title">Einträge</h2>
         <span class="panel-unit" id="entry-count"></span>
+        <a class="export" href="/api/export.csv" download>Export (CSV)</a>
         <a class="export" href="/api/export" download>Export (JSON) <span class="download-mark" aria-hidden="true"></span></a>
       </div>
       <p class="empty-note" id="log-empty">Deine Einträge erscheinen hier.</p>
@@ -181,7 +182,7 @@
       <p class="form-status" id="log-status" role="status"></p>
       <details class="method">
         <summary>Sicherung importieren</summary>
-        <p>Der Import ergänzt fehlende Tage und Werte und übernimmt den Plan nur, wenn noch keiner gespeichert ist. Vorhandene Werte bleiben unverändert.</p>
+        <p>Der Import ergänzt Messungen ohne identische Art, Wert und Uhrzeit und übernimmt den Plan nur, wenn noch keiner gespeichert ist. Vorhandene Werte bleiben unverändert.</p>
         <form id="import-form" class="import-form">
           <label>Cutterio-Export<input name="backup" type="file" accept=".json,application/json" required></label>
           <button type="submit" class="secondary" id="import-submit" disabled>Importieren</button>

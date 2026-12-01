@@ -1,8 +1,20 @@
-/** One logged day. At least one of weight and calories is set. */
+/** Internal daily aggregate: mean weight and summed calories; at least one is set. */
 export interface Entry {
   date: string;
   weight: number | null;
   calories: number | null;
+}
+
+export interface Measurement {
+  id: number;
+  kind: 'weight' | 'calories';
+  value: number;
+  /** Device-local wall clock, without timezone conversion. */
+  at: string;
+  tzOffset: number | null;
+  timeKnown: boolean;
+  note: string | null;
+  createdAt: string;
 }
 
 export interface Point {
@@ -23,11 +35,11 @@ export interface Settings {
 
 export interface State {
   settings: Settings | null;
-  entries: Entry[];
+  measurements: Measurement[];
 }
 
 export interface ImportResult {
   state: State;
-  addedEntries: number;
+  addedMeasurements: number;
   addedPlan: boolean;
 }
